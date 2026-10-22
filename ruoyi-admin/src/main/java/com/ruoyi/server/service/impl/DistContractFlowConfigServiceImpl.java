@@ -12,7 +12,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.extend.qizong.service.impl.QizongElectronicSignProvider;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractFlowConfig;
-import com.ruoyi.server.entity.domain.DistContractFlowFieldMapping;
 import com.ruoyi.server.entity.domain.DistContractFlowParticipant;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.dto.DistContractFlowConfigSaveDTO;
@@ -20,7 +19,6 @@ import com.ruoyi.server.entity.vo.DistContractFlowConfigVO;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.mapper.DistContractFlowConfigMapper;
-import com.ruoyi.server.mapper.DistContractFlowFieldMappingMapper;
 import com.ruoyi.server.mapper.DistContractFlowParticipantMapper;
 import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.server.support.ContractFlowConfigResolver;
@@ -40,11 +38,10 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 电子签流程配置后台服务，负责版本、发布和安全白名单校验。 */
+/** 历史电子签流程配置服务，负责版本、发布和流程规则校验。 */
 @Service
 @RequiredArgsConstructor
 public class DistContractFlowConfigServiceImpl
@@ -52,20 +49,6 @@ public class DistContractFlowConfigServiceImpl
         implements IDistContractFlowConfigService {
     /** 流程配置只描述企宗模板发起；本地模拟合同不读取这套配置。 */
     private static final String QIZONG_PROVIDER_CODE = "qizong";
-    private static final Set<String> ALLOWED_SOURCE_KEYS = Set.of(
-        "orderId", "orderNo", "storeId", "storeName", "partyAName", "buyerUserId", "buyerName",
-        "purchaseMode", "fullPaymentSelected", "loanSelected", "freeCarSelected", "totalAmountCents",
-        "depositAmountCents", "vehiclePriceCents", "baseVehiclePriceCents", "packageAdjustmentCents",
-        "totalAmountUppercase", "vehiclePriceUppercase", "vehicleBrandModel", "vehicleBrand", "vehicleModelName", "vehicleVariantName", "vehicleColor",
-        "customerServiceFeeCents", "gpsFeeCents", "otherFeeCents",
-        "purchaseTaxCents", "insuranceCents", "licenseServiceFeeCents", "downPaymentCents",
-        "vehicleDownPaymentCents", "upfrontPaymentCents", "financedPrincipalCents", "loanYears",
-        "agreementType", "contractTitle", "templateVersion", "applicantUserId", "applicantName",
-        "promotionCode", "companyId", "companyName", "unifiedSocialCreditCode", "registeredAddress",
-        "storeLocation", "qualifiedOrderCount", "targetOrderCount", "termMonths", "managerRewardCents",
-        "qualificationId", "agentUserId", "provinceName", "cityName", "districtName", "organizationLevel",
-        "partyBName", "signerName", "signerPhone", "contractNo", "testCreatedDate"
-    );
     private static final Set<String> ALLOWED_CONTRACT_TYPES = Set.of(
         "car_purchase", "marketing_manager", "store_cooperation", "area_authorization", "region_operation",
         // 兼容历史模板目录中的三类分级经营协议，正式新合同仍优先使用 region_operation。
@@ -73,7 +56,6 @@ public class DistContractFlowConfigServiceImpl
 
     private final DistContractFlowConfigMapper configMapper;
     private final DistContractFlowParticipantMapper participantMapper;
-    private final DistContractFlowFieldMappingMapper fieldMappingMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistCompanyMapper companyMapper;
     private final ContractFlowConfigResolver resolver;
@@ -161,7 +143,6 @@ public class DistContractFlowConfigServiceImpl
         dto.setCustomShowMap(source.getCustomShowMap());
         dto.setArchivePolicy(source.getArchivePolicy());
         for (DistContractFlowParticipant item : resolver.participants(id)) dto.getParticipants().add(toParticipantDto(item));
-        for (DistContractFlowFieldMapping item : resolver.fieldMappings(id)) dto.getFieldMappings().add(toFieldDto(item));
         return createDraft(dto);
     }
 
@@ -289,44 +270,6 @@ public class DistContractFlowConfigServiceImpl
             Map.<String, Object>of("value", 0, "label", "企业普通签署"),
             Map.<String, Object>of("value", 1, "label", "个人签署"),
             Map.<String, Object>of("value", 3, "label", "企业静默签署")));
-        Map<String, String> sourceLabels = Map.ofEntries(
-            Map.entry("orderId", "订单 ID"), Map.entry("orderNo", "订单编号"),
-            Map.entry("storeId", "门店 ID"), Map.entry("storeName", "门店名称"),
-            Map.entry("partyAName", "甲方名称"), Map.entry("buyerUserId", "购车人 ID"),
-            Map.entry("buyerName", "购车人姓名"), Map.entry("purchaseMode", "购车方式"),
-            Map.entry("fullPaymentSelected", "是否全款"), Map.entry("loanSelected", "是否贷款"),
-            Map.entry("freeCarSelected", "是否赠车"), Map.entry("totalAmountCents", "合同总金额（分）"),
-            Map.entry("depositAmountCents", "定金金额（分）"), Map.entry("vehiclePriceCents", "车辆价格（分）"),
-            Map.entry("totalAmountUppercase", "落地总价大写"), Map.entry("vehiclePriceUppercase", "裸车价大写"),
-            Map.entry("vehicleBrandModel", "车辆品牌型号"), Map.entry("vehicleBrand", "车辆品牌"),
-            Map.entry("vehicleModelName", "车辆车型"), Map.entry("vehicleVariantName", "车辆配置版本"),
-            Map.entry("vehicleColor", "车身颜色"), Map.entry("customerServiceFeeCents", "客户服务费（分）"),
-            Map.entry("gpsFeeCents", "GPS费（分）"), Map.entry("otherFeeCents", "其他综合杂费（客户服务费+GPS费，分）"),
-            Map.entry("baseVehiclePriceCents", "基础车价（分）"), Map.entry("packageAdjustmentCents", "套餐调整金额（分）"),
-            Map.entry("purchaseTaxCents", "购置税（分）"), Map.entry("insuranceCents", "保险费（分）"),
-            Map.entry("licenseServiceFeeCents", "上牌服务费（分）"), Map.entry("downPaymentCents", "首付款（分）"),
-            Map.entry("vehicleDownPaymentCents", "车辆首付款（分）"), Map.entry("upfrontPaymentCents", "前期付款（分）"),
-            Map.entry("financedPrincipalCents", "融资本金（分）"), Map.entry("loanYears", "贷款年限"),
-            Map.entry("agreementType", "协议类型"), Map.entry("contractTitle", "合同标题"),
-            Map.entry("templateVersion", "模板版本"), Map.entry("applicantUserId", "申请人 ID"),
-            Map.entry("applicantName", "申请人姓名"), Map.entry("promotionCode", "推广码"),
-            Map.entry("companyId", "主体 ID"), Map.entry("companyName", "主体名称"),
-            Map.entry("unifiedSocialCreditCode", "统一社会信用代码"), Map.entry("registeredAddress", "注册地址"),
-            Map.entry("storeLocation", "门店地址"), Map.entry("qualifiedOrderCount", "达标订单数"),
-            Map.entry("targetOrderCount", "目标订单数"), Map.entry("termMonths", "协议期限（月）"),
-            Map.entry("managerRewardCents", "经理奖励（分）"), Map.entry("qualificationId", "资格 ID"),
-            Map.entry("agentUserId", "代理人 ID"), Map.entry("provinceName", "省份"),
-            Map.entry("cityName", "城市"), Map.entry("districtName", "区县"),
-            Map.entry("organizationLevel", "主体级别"));
-        result.put("fieldSources", ALLOWED_SOURCE_KEYS.stream().sorted()
-            .map(key -> Map.<String, Object>of("value", key, "label", sourceLabels.getOrDefault(key, key)))
-            .toList());
-        result.put("valueTypes", List.of(
-            Map.<String, Object>of("value", "TEXT", "label", "文本"), Map.<String, Object>of("value", "NUMBER", "label", "数字"),
-            Map.<String, Object>of("value", "BOOLEAN", "label", "布尔值"), Map.<String, Object>of("value", "DATE", "label", "日期")));
-        result.put("transformTypes", List.of(
-            Map.<String, Object>of("value", "TEXT", "label", "文本"), Map.<String, Object>of("value", "MONEY_CENTS", "label", "金额（分转元）"),
-            Map.<String, Object>of("value", "BOOLEAN", "label", "布尔值"), Map.<String, Object>of("value", "DATE", "label", "日期")));
         result.put("notifyTypes", List.of(
             Map.<String, Object>of("value", "NONE", "label", "不通知"), Map.<String, Object>of("value", "SMS", "label", "短信"),
             Map.<String, Object>of("value", "EMAIL", "label", "邮件")));
@@ -343,11 +286,6 @@ public class DistContractFlowConfigServiceImpl
             Map.<String, Object>of("value", "buyer", "label", "购车人"), Map.<String, Object>of("value", "applicant", "label", "申请人"),
             Map.<String, Object>of("value", "marketing_manager", "label", "营销经理")));
         return result;
-    }
-
-    @Override
-    public List<String> fieldSources() {
-        return ALLOWED_SOURCE_KEYS.stream().sorted().toList();
     }
 
     @Override
@@ -370,7 +308,6 @@ public class DistContractFlowConfigServiceImpl
         DistContractFlowConfigVO vo = new DistContractFlowConfigVO();
         vo.setConfig(config);
         vo.setParticipants(resolver.participants(config.getId()));
-        vo.setFieldMappings(resolver.fieldMappings(config.getId()));
         return vo;
     }
 
@@ -457,32 +394,10 @@ public class DistContractFlowConfigServiceImpl
         if (publishing && dto.getParticipants().stream().noneMatch(item -> "organization".equals(item.getParticipantType()))) {
             throw new ServiceException("流程至少需要一个企业参与方");
         }
-        if (dto.getFieldMappings() != null) {
-            Set<String> components = dto.getFieldMappings().stream()
-                .map(DistContractFlowConfigSaveDTO.FieldMappingSaveDTO::getComponentId)
-                .map(this::trimToNull)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-            if (components.size() != dto.getFieldMappings().size()) throw new ServiceException("模板控件 ID 不能重复");
-            for (DistContractFlowConfigSaveDTO.FieldMappingSaveDTO item : dto.getFieldMappings()) {
-                String componentId = trimToNull(item.getComponentId());
-                String sourceKey = trimToNull(item.getSourceKey());
-                if (publishing && !Boolean.FALSE.equals(item.getEnabled())
-                    && (componentId == null || sourceKey == null)) {
-                    throw new ServiceException("发布前请补齐所有启用字段的模板控件 ID 和业务字段");
-                }
-                if (sourceKey != null && !ALLOWED_SOURCE_KEYS.contains(sourceKey)) {
-                    throw new ServiceException("业务字段不在安全白名单中：" + sourceKey);
-                }
-                if (!Set.of("TEXT", "NUMBER", "BOOLEAN", "DATE").contains(item.getValueType())) throw new ServiceException("字段值类型不支持");
-                if (!Set.of("TEXT", "MONEY_CENTS", "BOOLEAN", "DATE").contains(item.getTransformType())) throw new ServiceException("字段转换方式不支持");
-            }
-        }
     }
 
     private void replaceChildren(Long configId, DistContractFlowConfigSaveDTO dto) {
         participantMapper.delete(new LambdaQueryWrapper<DistContractFlowParticipant>().eq(DistContractFlowParticipant::getFlowConfigId, configId));
-        fieldMappingMapper.delete(new LambdaQueryWrapper<DistContractFlowFieldMapping>().eq(DistContractFlowFieldMapping::getFlowConfigId, configId));
         LocalDateTime now = LocalDateTime.now();
         for (DistContractFlowConfigSaveDTO.ParticipantSaveDTO item : dto.getParticipants()) {
             DistContractFlowParticipant entity = new DistContractFlowParticipant();
@@ -493,21 +408,16 @@ public class DistContractFlowConfigServiceImpl
             entity.setRequired(item.getRequired() == null || item.getRequired()); entity.setEnabled(item.getEnabled() == null || item.getEnabled()); entity.setCreateTime(now); entity.setUpdateTime(now);
             participantMapper.insert(entity);
         }
-        if (dto.getFieldMappings() != null) for (DistContractFlowConfigSaveDTO.FieldMappingSaveDTO item : dto.getFieldMappings()) {
-            DistContractFlowFieldMapping entity = new DistContractFlowFieldMapping(); entity.setFlowConfigId(configId); entity.setComponentId(trimToNull(item.getComponentId())); entity.setSourceKey(trimToNull(item.getSourceKey())); entity.setValueType(item.getValueType()); entity.setTransformType(item.getTransformType()); entity.setRequired(Boolean.TRUE.equals(item.getRequired())); entity.setDefaultValue(item.getDefaultValue()); entity.setEnabled(item.getEnabled() == null || item.getEnabled()); entity.setCreateTime(now); entity.setUpdateTime(now); fieldMappingMapper.insert(entity);
-        }
     }
 
     private DistContractFlowConfigSaveDTO fromEntity(DistContractFlowConfig entity) {
         DistContractFlowConfigSaveDTO dto = new DistContractFlowConfigSaveDTO();
         dto.setId(entity.getId()); dto.setConfigCode(entity.getConfigCode()); dto.setContractType(entity.getContractType()); dto.setProviderCode(entity.getProviderCode()); dto.setTemplateId(entity.getTemplateId()); dto.setTemplateCode(entity.getTemplateCode()); dto.setTemplateVersion(entity.getTemplateVersion()); dto.setScopeType(entity.getScopeType()); dto.setCompanyId(entity.getCompanyId()); dto.setMatchCompanyType(entity.getMatchCompanyType()); dto.setMatchRoleType(entity.getMatchRoleType()); dto.setMatchBizType(entity.getMatchBizType()); dto.setPriority(entity.getPriority()); dto.setFlowType(entity.getFlowType()); dto.setUnordered(entity.getUnordered()); dto.setDeadlineSeconds(entity.getDeadlineSeconds()); dto.setRemindedOnSeconds(entity.getRemindedOnSeconds()); dto.setCustomShowMap(entity.getCustomShowMap()); dto.setArchivePolicy(entity.getArchivePolicy());
         for (DistContractFlowParticipant item : resolver.participants(entity.getId())) dto.getParticipants().add(toParticipantDto(item));
-        for (DistContractFlowFieldMapping item : resolver.fieldMappings(entity.getId())) dto.getFieldMappings().add(toFieldDto(item));
         return dto;
     }
 
     private DistContractFlowConfigSaveDTO.ParticipantSaveDTO toParticipantDto(DistContractFlowParticipant item) { DistContractFlowConfigSaveDTO.ParticipantSaveDTO dto = new DistContractFlowConfigSaveDTO.ParticipantSaveDTO(); dto.setParticipantRole(item.getParticipantRole()); dto.setParticipantType(item.getParticipantType()); dto.setApproverType(item.getApproverType()); dto.setRoleKey(item.getRoleKey()); dto.setRecipientSource(item.getRecipientSource()); dto.setCustomApproverTag(item.getCustomApproverTag()); dto.setSignOrder(item.getSignOrder()); dto.setNotifyType(item.getNotifyType()); dto.setRequired(item.getRequired()); dto.setEnabled(item.getEnabled()); return dto; }
-    private DistContractFlowConfigSaveDTO.FieldMappingSaveDTO toFieldDto(DistContractFlowFieldMapping item) { DistContractFlowConfigSaveDTO.FieldMappingSaveDTO dto = new DistContractFlowConfigSaveDTO.FieldMappingSaveDTO(); dto.setComponentId(item.getComponentId()); dto.setSourceKey(item.getSourceKey()); dto.setValueType(item.getValueType()); dto.setTransformType(item.getTransformType()); dto.setRequired(item.getRequired()); dto.setDefaultValue(item.getDefaultValue()); dto.setEnabled(item.getEnabled()); return dto; }
     private Map<String, Object> option(Object value, String label) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("value", value);

@@ -288,7 +288,15 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         String normalizedObjectKey = normalizeObjectKey(objectKey);
         ensureObjectKeyNotBlank(normalizedObjectKey);
         requireObjectExists(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), normalizedObjectKey);
-        return buildPublicObjectUrl(normalizedObjectKey);
+        return formatPublicObjectUrl(normalizedObjectKey);
+    }
+
+    @Override
+    public String buildPublicObjectUrl(String objectKey) {
+        ensureServiceEnabled();
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        return formatPublicObjectUrl(normalizedObjectKey);
     }
 
     @Override
@@ -512,7 +520,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         result.setEtag(etag);
         result.setAccessPolicy(accessPolicy);
         result.setAccessUrl(accessPolicy == ObjectStorageAccessPolicy.PUBLIC
-                ? buildPublicObjectUrl(objectKey)
+                ? formatPublicObjectUrl(objectKey)
                 : createPresignedGetUrl(bucket, objectKey));
         return result;
     }
@@ -798,7 +806,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         return segments.isEmpty() ? DEFAULT_FOLDER : String.join("/", segments);
     }
 
-    private String buildPublicObjectUrl(String objectKey) {
+    private String formatPublicObjectUrl(String objectKey) {
         List<String> segments = splitObjectKeySegments(objectKey);
         return UriComponentsBuilder.fromHttpUrl(resolvePublicUrlPrefix())
                 .pathSegment(segments.toArray(new String[0])).build().toUriString();

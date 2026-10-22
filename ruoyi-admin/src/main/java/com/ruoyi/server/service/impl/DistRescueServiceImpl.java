@@ -1,6 +1,7 @@
 package com.ruoyi.server.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -13,13 +14,18 @@ import com.ruoyi.server.entity.vo.DistRescueServiceManageVO;
 import com.ruoyi.server.enums.ServiceTechnicianSkill;
 import com.ruoyi.server.mapper.DistRescueServiceMapper;
 import com.ruoyi.server.service.IDistRescueService;
+import com.ruoyi.extend.service.ObjectStorageService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.BeanUtils;
 
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 public class DistRescueServiceImpl extends ServiceImpl<DistRescueServiceMapper, DistRescueService> implements IDistRescueService {
+
+    private final ObjectStorageService objectStorageService;
 
     @Override
     public IPage<DistRescueServiceManageVO> listPage(Integer pageNum, Integer pageSize, String serviceName, String status) {
@@ -41,7 +47,9 @@ public class DistRescueServiceImpl extends ServiceImpl<DistRescueServiceMapper, 
         wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
         wrapper.orderByAsc(DistRescueService::getSortOrder);
-        return list(wrapper);
+        List<DistRescueService> services = list(wrapper);
+        services.forEach(this::attachIconUrl);
+        return services;
     }
 
     @Override
@@ -63,6 +71,7 @@ public class DistRescueServiceImpl extends ServiceImpl<DistRescueServiceMapper, 
     private DistRescueServiceManageVO toManageVO(DistRescueService service) {
         DistRescueServiceManageVO vo = new DistRescueServiceManageVO();
         BeanUtils.copyProperties(service, vo);
+        vo.setIcon(buildIconUrl(service));
         return vo;
     }
 
@@ -75,6 +84,7 @@ public class DistRescueServiceImpl extends ServiceImpl<DistRescueServiceMapper, 
 
     @Override
     public void addService(DistRescueService entity) {
+        normalizeIcon(entity);
         normalizeFixedFeeFields(entity);
         validateService(entity);
         checkNameUnique(entity);
@@ -95,13 +105,75 @@ public class DistRescueServiceImpl extends ServiceImpl<DistRescueServiceMapper, 
             throw new ServiceException("救援服务不存在");
         }
         getManageInfo(entity.getId());
+        normalizeIcon(entity);
         normalizeFixedFeeFields(entity);
         validateService(entity);
         checkNameUnique(entity);
         entity.setUpdateBy(SecurityUtils.getUsername());
         validateRequiredSkillCodes(entity.getRequiredSkillCodes(), entity.getStatus());
-        if (!updateById(entity)) {
+        LambdaUpdateWrapper<DistRescueService> updateWrapper = new LambdaUpdateWrapper<DistRescueService>()
+            .eq(DistRescueService::getId, entity.getId())
+            .eq(DistRescueService::getDelFlag, "0")
+            .set(DistRescueService::getIcon, entity.getIcon())
+            .set(DistRescueService::getIconObjectKey, entity.getIconObjectKey());
+        if (!update(entity, updateWrapper)) {
             throw new ServiceException("修改救援服务失败");
+        }
+    }
+
+    private void normalizeIcon(DistRescueService entity) {
+        String objectKey = entity.getIconObjectKey() == null ? null : entity.getIconObjectKey().trim();
+        if (StringUtils.isNotEmpty(objectKey)) {
+            entity.setIconObjectKey(objectKey);
+            entity.setIcon(null);
+            return;
+        }
+
+        String icon = entity.getIcon() == null ? null : entity.getIcon().trim();
+        if (StringUtils.isEmpty(icon)) {
+            entity.setIcon(null);
+            entity.setIconObjectKey(null);
+            return;
+        }
+
+        String publicPathPrefix = "/app/storage/public/";
+        int publicPathIndex = icon.indexOf(publicPathPrefix);
+        if (publicPathIndex >= 0) {
+            objectKey = org.springframework.web.util.UriUtils.decode(
+                icon.substring(publicPathIndex + publicPathPrefix.length()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        } else if (icon.startsWith("http://") || icon.startsWith("https://")) {
+            objectKey = objectStorageService.resolvePublicObjectKey(icon);
+        } else if (icon.startsWith("/")) {
+            throw new ServiceException("救援服务图标路径无法解析为对象键，请重新上传");
+        } else {
+            // tow.png、battery.png 等内置文件名仍保留在 icon 列，不转成对象键。
+            entity.setIconObjectKey(null);
+            return;
+        }
+
+        if (StringUtils.isEmpty(objectKey)) {
+            throw new ServiceException("救援服务图标对象键不能为空");
+        }
+        entity.setIconObjectKey(objectKey);
+        entity.setIcon(null);
+    }
+
+    private void attachIconUrl(DistRescueService service) {
+        if (StringUtils.isNotEmpty(service.getIconObjectKey())) {
+            service.setIcon(buildIconUrl(service));
+        }
+    }
+
+    private String buildIconUrl(DistRescueService service) {
+        if (StringUtils.isEmpty(service.getIconObjectKey())) {
+            return service.getIcon();
+        }
+        try {
+            return objectStorageService.buildPublicObjectUrl(service.getIconObjectKey());
+        } catch (ServiceException exception) {
+            // 图标回显失败时不影响救援服务目录和 App 服务项数据。
+            return null;
         }
     }
 

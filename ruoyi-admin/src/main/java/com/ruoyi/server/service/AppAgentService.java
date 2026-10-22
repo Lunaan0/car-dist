@@ -102,6 +102,7 @@ public class AppAgentService {
     private final DistEquityValuationMapper valuationMapper;
     private final DistOpsWarningRecordMapper warningMapper;
     private final DistAgentReminderMapper reminderMapper;
+    private final IBusinessOutboxService businessOutboxService;
     private final DistUserMapper userMapper;
     /** 代理推广功能按需使用，字段注入可保持历史服务测试构造器兼容。 */
     @Autowired
@@ -318,7 +319,7 @@ public class AppAgentService {
             Map<String, Object> result = orderCard(order);
             result.put("timeline", orderTimeline(order));
             result.put("loanMaterialPolicy", "status_only");
-            return result;
+            return sanitizeBusinessCard(result);
         }
         if ("finance".equals(businessType)) {
             CarFinanceCase item = financeCaseMapper.selectById(id);
@@ -328,21 +329,21 @@ public class AppAgentService {
             result.put("timeline", timeline(item.getSubmittedTime(), "已提交金融申请", item.getApprovedTime(), "金融审核完成", item.getFundedTime(), "已放款"));
             result.put("materialCompleteness", item.getSubmittedTime() == null ? "incomplete" : "submitted");
             result.put("rejectionReason", Objects.toString(item.getRejectionReason(), ""));
-            result.put("sensitiveMaterialVisible", false); return result;
+            result.put("sensitiveMaterialVisible", false); return sanitizeBusinessCard(result);
         }
         if ("insurance".equals(businessType)) {
             CarInsurancePolicy item = insurancePolicyMapper.selectById(id);
             CarOrder order = item == null ? null : orderMapper.selectById(item.getOrderId()); assertScopedOrder(scope, order);
             Map<String, Object> result = insuranceCard(item);
             result.put("timeline", timeline(item.getPaidTime(), "保费已支付", item.getEffectiveDate() == null ? null : item.getEffectiveDate().atStartOfDay(), "保单已生效", null, ""));
-            return result;
+            return sanitizeBusinessCard(result);
         }
         if ("license".equals(businessType)) {
             CarOrderLicense item = licenseMapper.selectById(id);
             CarOrder order = item == null ? null : orderMapper.selectById(item.getOrderId()); assertScopedOrder(scope, order);
             Map<String, Object> result = licenseCard(item);
             result.put("timeline", timeline(item.getOwnerSelectionSubmittedTime(), "车主选号已提交", item.getArchiveTime(), "牌证资料已归档", item.getCompletedTime(), "上牌已完成"));
-            result.put("materialStatus", item.getMaterialStatus()); result.put("rejectionReason", Objects.toString(item.getMaterialRemark(), "")); return result;
+            result.put("materialStatus", item.getMaterialStatus()); result.put("rejectionReason", Objects.toString(item.getMaterialRemark(), "")); return sanitizeBusinessCard(result);
         }
         if ("accessory".equals(businessType)) {
             DistAccessoryOrder item = accessoryOrderMapper.selectById(id);
@@ -513,15 +514,35 @@ public class AppAgentService {
     @Transactional(rollbackFor = Exception.class)
     public Long remind(Long userId, Long targetUserId, AgentReminderCreateDTO dto) {
         DistUser target = scopeService.requireDirectRepresentative(userId, targetUserId);
+        String content = dto.getReminderContent().trim();
         DistAgentReminder reminder = new DistAgentReminder();
         reminder.setSenderUserId(userId);
         reminder.setTargetUserId(targetUserId);
         reminder.setTargetCompanyId(target.getCompanyId());
         reminder.setReminderType(dto.getReminderType());
-        reminder.setReminderContent(dto.getReminderContent());
+        reminder.setReminderContent(content);
         reminder.setReminderStatus("sent");
         reminder.setCreateBy("agent:" + userId);
         reminderMapper.insert(reminder);
+
+        DistUser sender = userMapper.selectById(userId);
+        String senderName = sender == null ? null : sender.getRealName();
+        if (senderName == null || senderName.isBlank()) {
+            senderName = "上级代理";
+        } else {
+            senderName = senderName.trim();
+        }
+        // 督办记录与站内消息事件在同一事务写入，通知失败时由 Outbox 后台重试。
+        businessOutboxService.appendPersonalScenePublish(
+            "agent_reminder",
+            reminder.getId(),
+            "agent_operation_reminder",
+            targetUserId,
+            "agent-operation-reminder-" + reminder.getId(),
+            senderName + "发起了运营督办",
+            content,
+            null,
+            null);
         return reminder.getId();
     }
 
@@ -1123,9 +1144,61 @@ public class AppAgentService {
             : storeMapper.selectBatchIds(storeIds).stream().collect(Collectors.toMap(
                 DistStore::getId, store -> Objects.toString(store.getStoreName(), "")));
         cards.forEach(card -> {
+            sanitizeBusinessCard(card);
             Object storeId = card.get("storeId");
             card.put("storeName", storeId instanceof Long ? storeNames.get(storeId) : null);
         });
+    }
+
+    /**
+     * 区域代理只需查看订单进度，因此统一脱敏客户姓名及上牌业务的车辆识别字段。
+     * 若历史数据将手机号放在姓名字段中，则显示缺少姓名的提示，避免将手机号当姓名下发。
+     */
+    private Map<String, Object> sanitizeBusinessCard(Map<String, Object> card) {
+        Object value = card.get("customerName");
+        if (value instanceof String rawName) {
+            card.put("customerName", maskRegionalCustomerName(rawName));
+        }
+        Object vin = card.get("vin");
+        if (vin instanceof String rawVin) {
+            card.put("vin", maskRegionalIdentifier(rawVin, 3, 4));
+        }
+        Object plateNo = card.get("plateNo");
+        if (plateNo instanceof String rawPlateNo) {
+            card.put("plateNo", maskRegionalIdentifier(rawPlateNo, 2, 1));
+        }
+        return card;
+    }
+
+    private String maskRegionalCustomerName(String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() || "客户姓名待完善".equals(name) || "未填写".equals(name)) {
+            return name;
+        }
+        if (name.matches("^1[3-9]\\d{9}$")) {
+            return "客户姓名待完善";
+        }
+        int firstCharacterLength = Character.charCount(name.codePointAt(0));
+        int characterCount = name.codePointCount(0, name.length());
+        return name.substring(0, firstCharacterLength) + "*".repeat(Math.max(1, characterCount - 1));
+    }
+
+    private String maskRegionalIdentifier(String rawValue, int visiblePrefix, int visibleSuffix) {
+        String value = rawValue == null ? "" : rawValue.trim();
+        if (value.isEmpty() || "--".equals(value) || "未填写".equals(value)
+            || "未上牌".equals(value) || "待上牌".equals(value)) {
+            return value;
+        }
+        int characterCount = value.codePointCount(0, value.length());
+        if (characterCount <= visiblePrefix + visibleSuffix + 1) {
+            int firstCharacterLength = Character.charCount(value.codePointAt(0));
+            return value.substring(0, firstCharacterLength) + "*".repeat(Math.max(1, characterCount - 1));
+        }
+        int prefixEnd = value.offsetByCodePoints(0, visiblePrefix);
+        int suffixStart = value.offsetByCodePoints(value.length(), -visibleSuffix);
+        return value.substring(0, prefixEnd)
+            + "*".repeat(characterCount - visiblePrefix - visibleSuffix)
+            + value.substring(suffixStart);
     }
 
     private Map<String, Object> baseBusinessCard(Long id, String type, String no, String status, Long amount,
@@ -1174,7 +1247,7 @@ public class AppAgentService {
         if (customer == null) {
             return "";
         }
-        return Objects.toString(customer.getRealName(), Objects.toString(customer.getPhone(), ""));
+        return Objects.toString(customer.getRealName(), "");
     }
 
     private void assertScopedOrder(AgentCompanyScopeService.Scope scope, CarOrder order) {

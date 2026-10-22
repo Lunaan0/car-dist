@@ -27,6 +27,7 @@ import com.ruoyi.server.entity.vo.StoreAccessoryOrderExportVO;
 import com.ruoyi.server.entity.vo.StoreServiceTechnicianRaw;
 import com.ruoyi.server.entity.vo.SalesmanCarOrderDetailVO;
 import com.ruoyi.server.entity.vo.SalesmanCarOrderVO;
+import com.ruoyi.server.entity.vo.StoreCarOrderExportVO;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.AccessoryOrderStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
@@ -69,6 +70,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.stream.Collectors;
 
 /**
@@ -79,6 +81,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class SalesmanOrderService {
+
+    private static final DateTimeFormatter STORE_ORDER_EXPORT_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final DistOrderMapper carOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
@@ -405,6 +409,62 @@ public class SalesmanOrderService {
         if (order == null || !Objects.equals(order.getStoreId(), storeUser.getStoreId())) {
             throw new ServiceException("购车订单不存在或不属于当前门店");
         }
+    }
+
+    /** 导出当前门店可见的单张购车订单；详情读取会在服务层再次校验门店归属。 */
+    public List<StoreCarOrderExportVO> listCarOrderExportForStore(Long storeUserId, Long orderId) {
+        SalesmanCarOrderDetailVO detail = getCarOrderDetailForStore(storeUserId, orderId);
+        SalesmanCarOrderVO order = detail.getOrder();
+        CarOrderInfo info = detail.getOrderInfo();
+        return List.of(new StoreCarOrderExportVO(
+            order.getOrderNo(),
+            order.getOrderStatus() == null ? null : order.getOrderStatus().getMessage(),
+            order.getCurrentStep() == null ? null : order.getCurrentStep().getDesc(),
+            order.getCustomerName(), order.getCustomerPhone(), order.getStoreName(),
+            order.getModelName(), order.getVariantName(),
+            info == null ? null : info.getPackageName(),
+            info == null ? null : info.getVehicleColor(), info == null ? null : info.getVin(),
+            paymentTypeText(order.getPaymentType()),
+            moneyCents(info == null ? null : info.getCarPriceCents()),
+            moneyCents(info == null ? null : info.getDownPaymentCents()),
+            moneyCents(order.getDepositAmountCents()), moneyCents(order.getUpfrontPaymentCents()),
+            moneyCents(info == null ? null : info.getLoanAmountCents()),
+            moneyCents(info == null ? null : info.getMonthlyPaymentCents()),
+            moneyCents(info == null ? null : firstNonNull(info.getConfirmedPurchaseTaxCents(), info.getQuotedPurchaseTaxCents())),
+            moneyCents(info == null ? null : firstNonNull(info.getConfirmedInsuranceCents(), info.getQuotedInsuranceCents())),
+            moneyCents(info == null ? null : firstNonNull(info.getConfirmedLicenseFeeCents(), info.getQuotedLicenseFeeCents())),
+            moneyCents(order.getTotalAmount()),
+            formatExportTime(order.getCreateTime()), formatExportTime(order.getOrderPaidTime()),
+            formatExportTime(order.getDepositPaidTime()), formatExportTime(order.getContractSignedTime()),
+            formatExportTime(order.getFinalPaymentPaidTime()), formatExportTime(order.getDeliveredTime())));
+    }
+
+    private String paymentTypeText(PaymentType paymentType) {
+        if (paymentType == null) {
+            return null;
+        }
+        return switch (paymentType) {
+            case FULL -> "全款";
+            case LOAN -> "按揭贷款";
+            case FREE_CAR -> "免费车";
+        };
+    }
+
+    private String moneyCents(Long cents) {
+        return cents == null ? null : BigDecimal.valueOf(cents, 2).toPlainString();
+    }
+
+    private String formatExportTime(LocalDateTime time) {
+        return time == null ? null : time.format(STORE_ORDER_EXPORT_TIME_FORMAT);
+    }
+
+    private String formatExportTime(Date time) {
+        return time == null ? null : LocalDateTime.ofInstant(time.toInstant(), ZoneId.systemDefault())
+            .format(STORE_ORDER_EXPORT_TIME_FORMAT);
+    }
+
+    private Long firstNonNull(Long preferred, Long fallback) {
+        return preferred != null ? preferred : fallback;
     }
 
     public IPage<SalesmanAccessoryOrderVO> listAccessoryOrdersForStore(Long storeUserId, SalesmanOrderQueryDTO queryDTO) {

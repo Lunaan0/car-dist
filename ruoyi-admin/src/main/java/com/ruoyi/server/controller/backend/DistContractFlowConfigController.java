@@ -105,12 +105,6 @@ public class DistContractFlowConfigController {
     }
 
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:query')")
-    @GetMapping("/field-sources")
-    public Result<List<String>> fieldSources() {
-        return Result.success(service.fieldSources());
-    }
-
-    @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:query')")
     @GetMapping("/resolution-preview")
     public Result<Map<String, Object>> resolutionPreview(@RequestParam String contractType,
                                                          Long companyId, String roleType, String bizType) {

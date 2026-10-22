@@ -9,5 +9,4 @@ export function validateContractFlowConfig(id) { return request({ url: `/dist-co
 export function publishContractFlowConfig(id) { return request({ url: `/dist-contract-flow-config/${id}/publish`, method: 'post' }) }
 export function disableContractFlowConfig(id) { return request({ url: `/dist-contract-flow-config/${id}/disable`, method: 'post' }) }
 export function getContractFlowMetadata() { return request({ url: '/dist-contract-flow-config/metadata', method: 'get' }) }
-export function getContractFlowFieldSources() { return request({ url: '/dist-contract-flow-config/field-sources', method: 'get' }) }
 export function listContractFlowTemplates(providerCode = 'qizong') { return request({ url: '/dist-contract-flow-config/template-options', method: 'get', params: { providerCode } }) }

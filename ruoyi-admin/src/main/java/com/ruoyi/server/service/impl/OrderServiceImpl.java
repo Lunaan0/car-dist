@@ -52,6 +52,7 @@ import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.server.mapper.CarOrderLicenseMapper;
 import com.ruoyi.server.mapper.CarOrderGiftMapper;
+import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.server.mapper.CarInsuranceProductMapper;
 import com.ruoyi.server.mapper.CarModelMapper;
 import com.ruoyi.server.mapper.CarVehicleMapper;
@@ -129,6 +130,7 @@ public class OrderServiceImpl implements IOrderService
     private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
     private final CarOrderGiftMapper carOrderGiftMapper;
+    private final ObjectStorageService objectStorageService;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
     private final CarModelMapper carModelMapper;
@@ -2280,6 +2282,18 @@ public class OrderServiceImpl implements IOrderService
      */
     private void fillGiftRecords(OrderDetailVo detail, Long orderId) {
         List<CarOrderGiftPublicVO> gifts = carOrderGiftMapper.selectPublicByOrderId(orderId);
+        if (gifts != null) {
+            gifts.forEach(gift -> {
+                if (StringUtils.hasText(gift.getGiftImageObjectKey())) {
+                    try {
+                        gift.setGiftImage(objectStorageService.buildPublicObjectUrl(gift.getGiftImageObjectKey()));
+                    } catch (ServiceException exception) {
+                        // 历史礼品图片对象缺失时，不能让整张订单详情读取失败。
+                        gift.setGiftImage(null);
+                    }
+                }
+            });
+        }
         detail.setGifts(gifts == null ? Collections.emptyList() : gifts);
     }
 

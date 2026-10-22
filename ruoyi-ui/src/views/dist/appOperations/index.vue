@@ -29,16 +29,72 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog title="App版本" :visible.sync="versionOpen" width="620px" append-to-body @closed="resetVersion">
-      <el-form ref="versionForm" :model="versionForm" :rules="versionRules" label-width="110px">
-        <el-form-item label="平台" prop="platform"><el-radio-group v-model="versionForm.platform"><el-radio label="android">Android</el-radio><el-radio label="ios">iOS</el-radio></el-radio-group></el-form-item>
-        <el-row :gutter="16"><el-col :span="12"><el-form-item label="版本名称" prop="versionName"><el-input v-model.trim="versionForm.versionName" placeholder="1.1.0"/></el-form-item></el-col><el-col :span="12"><el-form-item label="版本号" prop="versionCode"><el-input-number v-model="versionForm.versionCode" :min="1" :precision="0"/></el-form-item></el-col></el-row>
-        <el-form-item label="更新说明" prop="releaseNotes"><el-input v-model.trim="versionForm.releaseNotes" type="textarea" :rows="4" maxlength="2000" show-word-limit/></el-form-item>
-        <el-form-item v-if="versionForm.platform==='android'" label="APK安装包" prop="packageObjectKey"><el-upload :show-file-list="false" accept=".apk" :http-request="uploadPackage"><el-button icon="el-icon-upload" :loading="packageUploading">上传 APK</el-button></el-upload><div class="file-meta">{{ versionForm.packageObjectKey || '尚未上传' }}</div></el-form-item>
-        <el-form-item v-else label="商店地址" prop="storeUrl"><el-input v-model.trim="versionForm.storeUrl" placeholder="https://apps.apple.com/..."/></el-form-item>
-        <el-form-item label="发布策略"><el-switch v-model="versionForm.forceUpdate" active-text="强制更新" inactive-text="普通更新"/></el-form-item>
-        <el-form-item label="状态" prop="status"><el-select v-model="versionForm.status"><el-option v-for="s in versionStatuses" :key="s.value" :label="s.label" :value="s.value"/></el-select></el-form-item>
-      </el-form><div slot="footer"><el-button @click="versionOpen=false">取消</el-button><el-button type="primary" :loading="versionSaving" @click="submitVersion">保存</el-button></div>
+    <el-dialog title="App版本" :visible.sync="versionOpen" width="700px" top="5vh" custom-class="app-version-dialog" append-to-body @closed="resetVersion">
+      <el-form ref="versionForm" :model="versionForm" :rules="versionRules" label-position="top" class="version-form">
+        <section class="version-section">
+          <div class="version-section__title">版本信息</div>
+          <el-form-item label="发布平台" prop="platform">
+            <el-radio-group v-model="versionForm.platform" class="platform-choice">
+              <el-radio-button label="android">Android</el-radio-button>
+              <el-radio-button label="ios">iOS</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-row :gutter="20">
+            <el-col :span="12"><el-form-item label="版本名称" prop="versionName"><el-input v-model.trim="versionForm.versionName" placeholder="例如 1.1.0"/></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="版本号" prop="versionCode"><el-input-number v-model="versionForm.versionCode" :min="1" :precision="0" controls-position="right" class="version-code-input"/></el-form-item></el-col>
+          </el-row>
+        </section>
+
+        <section class="version-section">
+          <div class="version-section__title">更新内容</div>
+          <el-form-item label="更新说明" prop="releaseNotes" class="section-last-item">
+            <el-input v-model.trim="versionForm.releaseNotes" type="textarea" :rows="3" maxlength="2000" show-word-limit placeholder="填写本次版本的主要更新内容"/>
+          </el-form-item>
+        </section>
+
+        <section class="version-section">
+          <div class="version-section__title">安装来源</div>
+          <el-form-item v-if="versionForm.platform==='android'" label="APK 安装包" prop="packageObjectKey" :required="true" class="section-last-item">
+            <div class="package-upload">
+              <el-upload :show-file-list="false" accept=".apk" :http-request="uploadPackage">
+                <el-button icon="el-icon-upload2" :loading="packageUploading">选择 APK 文件</el-button>
+              </el-upload>
+              <div class="package-status" :class="{ 'is-ready': versionForm.packageObjectKey }">
+                <i :class="versionForm.packageObjectKey ? 'el-icon-success' : 'el-icon-info'"></i>
+                <span v-if="versionForm.packageObjectKey">安装包已上传</span>
+                <span v-else>尚未上传，请选择 APK 文件</span>
+                <el-tooltip v-if="versionForm.packageObjectKey" :content="versionForm.packageObjectKey" placement="top">
+                  <span class="package-key">{{ versionForm.packageObjectKey }}</span>
+                </el-tooltip>
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item v-else label="App Store 地址" prop="storeUrl" :required="true" class="section-last-item">
+            <el-input v-model.trim="versionForm.storeUrl" placeholder="https://apps.apple.com/..."/>
+          </el-form-item>
+        </section>
+
+        <section class="version-section version-section--settings">
+          <div class="version-section__title">发布设置</div>
+          <el-row :gutter="20">
+            <el-col :span="12">
+              <el-form-item label="版本状态" prop="status" class="section-last-item">
+                <el-select v-model="versionForm.status" class="status-select"><el-option v-for="s in versionStatuses" :key="s.value" :label="s.label" :value="s.value"/></el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <div class="force-update-setting">
+                <div class="force-update-copy">
+                  <span class="force-update-title">强制更新</span>
+                  <span class="force-update-hint">用户需升级后继续使用</span>
+                </div>
+                <el-switch v-model="versionForm.forceUpdate" active-text="开启" inactive-text="关闭"/>
+              </div>
+            </el-col>
+          </el-row>
+        </section>
+      </el-form>
+      <div slot="footer"><el-button @click="versionOpen=false">取消</el-button><el-button type="primary" :loading="versionSaving" @click="submitVersion">保存</el-button></div>
     </el-dialog>
 
     <el-dialog title="意见反馈详情" :visible.sync="feedbackOpen" width="680px" append-to-body>
@@ -72,4 +128,51 @@ export default {
   }
 }
 </script>
-<style scoped>.config-form{max-width:760px;padding:24px 10px}.file-meta{margin-top:8px;color:#909399;word-break:break-all}.images{display:flex;gap:12px;margin:18px 0}.images .el-image{width:110px;height:110px;border-radius:4px}.handle-form{margin-top:20px}</style>
+<style scoped>
+.config-form{max-width:760px;padding:24px 10px}
+.images{display:flex;gap:12px;margin:18px 0}
+.images .el-image{width:110px;height:110px;border-radius:4px}
+.handle-form{margin-top:20px}
+
+.version-section + .version-section{margin-top:4px}
+.version-section__title{margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid #ebeef5;color:#303133;font-size:14px;font-weight:600;line-height:20px}
+.version-form ::v-deep .el-form-item{margin-bottom:16px}
+.version-form ::v-deep .el-form-item__label{padding:0 0 7px;color:#606266;font-weight:500;line-height:20px}
+.version-form ::v-deep .el-form-item__content{line-height:normal}
+.version-form ::v-deep .el-input__inner,.version-form ::v-deep .el-input-number{width:100%}
+.version-form ::v-deep .el-input-number .el-input__inner{text-align:left}
+.version-form ::v-deep .el-textarea__inner{min-height:88px;line-height:1.55}
+.version-form ::v-deep .el-input__count{line-height:20px}
+.platform-choice{display:flex}
+.platform-choice ::v-deep .el-radio-button__inner{min-width:94px;text-align:center}
+.section-last-item{margin-bottom:0!important}
+.package-upload{display:flex;align-items:center;gap:14px;min-height:40px}
+.package-status{display:flex;align-items:center;gap:6px;min-width:0;color:#909399;font-size:13px}
+.package-status i{font-size:15px;flex:none}
+.package-status.is-ready{color:#67c23a}
+.package-key{max-width:210px;overflow:hidden;color:#909399;text-overflow:ellipsis;white-space:nowrap}
+.force-update-setting{display:flex;align-items:center;justify-content:space-between;min-height:68px;padding-top:21px}
+.force-update-copy{display:flex;flex-direction:column;gap:5px;min-width:0}
+.force-update-title{color:#606266;font-size:14px;font-weight:500}
+.force-update-hint{color:#909399;font-size:12px;line-height:18px}
+.status-select{width:100%}
+</style>
+<style>
+.app-version-dialog{max-height:calc(100vh - 48px);margin:24px auto!important;display:flex;flex-direction:column}
+.app-version-dialog .el-dialog__header{flex:none;padding:22px 28px 10px}
+.app-version-dialog .el-dialog__body{flex:1;min-height:0;overflow-y:auto;padding:14px 28px 8px}
+.app-version-dialog .el-dialog__footer{flex:none;padding:12px 28px 22px}
+@media screen and (max-width: 740px){
+  .app-version-dialog{width:calc(100vw - 32px)!important}
+  .app-version-dialog .el-dialog__header{padding:20px 20px 10px}
+  .app-version-dialog .el-dialog__body{padding:14px 20px 8px}
+  .app-version-dialog .el-dialog__footer{padding:12px 20px 20px}
+}
+</style>
+<style scoped>
+@media screen and (max-width: 740px){
+  .version-form .el-row{display:block}
+  .version-form .el-col{width:100%}
+  .force-update-setting{min-height:60px;padding-top:0}
+}
+</style>

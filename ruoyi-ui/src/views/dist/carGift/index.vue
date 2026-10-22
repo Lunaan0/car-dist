@@ -132,7 +132,7 @@
           <el-col :span="12"><el-form-item label="状态" prop="status"><el-radio-group v-model="giftForm.status"><el-radio label="enabled">启用</el-radio><el-radio label="disabled">停用</el-radio></el-radio-group></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16">
-          <el-col :span="24"><el-form-item label="礼品图片"><ImageUpload v-model="giftForm.imageUrl" :limit="1" :file-size="5" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="礼品图片"><ImageUpload v-model="giftForm.imageUrl" @input="syncGiftObjectKey" :limit="1" :file-size="5" /></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16">
           <el-col :span="24"><el-form-item label="规格说明"><el-input v-model="giftForm.specification" type="textarea" :rows="2" maxlength="255" /></el-form-item></el-col>
@@ -274,17 +274,33 @@ export default {
       payload.then(() => { this.$modal.msgSuccess('礼品已确认发放'); this.issueOpen = false; this.loadRecords() }).finally(() => { this.saving = false })
     },
     openGiftAdd() {
-      this.giftForm = { giftName: '', categoryName: '', imageUrl: '', specification: '', unit: '件', referencePriceYuan: undefined, status: 'enabled', sortOrder: 0, remark: '' }
+      this.giftForm = { giftName: '', categoryName: '', imageObjectKey: '', imageUrl: '', specification: '', unit: '件', referencePriceYuan: undefined, status: 'enabled', sortOrder: 0, remark: '' }
       this.giftOpen = true; this.$nextTick(() => this.$refs.giftForm && this.$refs.giftForm.clearValidate())
     },
     openGiftEdit(row) {
       getGift(row.id).then(response => { const gift = response.data || {}; this.giftForm = { ...gift, referencePriceYuan: gift.referencePriceCents == null ? undefined : Number(gift.referencePriceCents) / 100 }; this.giftOpen = true; this.$nextTick(() => this.$refs.giftForm && this.$refs.giftForm.clearValidate()) })
+    },
+    syncGiftObjectKey(value) {
+      this.giftForm.imageObjectKey = this.extractGiftObjectKey(value)
+    },
+    extractGiftObjectKey(value) {
+      const imageUrl = String(value || '').split(',')[0].trim()
+      if (!imageUrl) return ''
+      let pathname = imageUrl
+      try { pathname = new URL(imageUrl, window.location.origin).pathname } catch (_) {}
+      const publicPath = '/app/storage/public/'
+      const pathIndex = pathname.indexOf(publicPath)
+      if (pathIndex < 0) return ''
+      const objectKey = pathname.slice(pathIndex + publicPath.length)
+      try { return decodeURIComponent(objectKey) } catch (_) { return objectKey }
     },
     submitGift() {
       this.$refs.giftForm.validate(valid => {
         if (!valid) return
         const payload = { ...this.giftForm, referencePriceCents: this.giftForm.referencePriceYuan == null ? null : Math.round(Number(this.giftForm.referencePriceYuan) * 100) }
         delete payload.referencePriceYuan
+        payload.imageObjectKey = this.giftForm.imageObjectKey || this.extractGiftObjectKey(this.giftForm.imageUrl) || ''
+        if (payload.imageObjectKey || !payload.imageUrl) delete payload.imageUrl
         this.saving = true
         const action = payload.id ? updateGift : addGift
         action(payload).then(() => { this.$modal.msgSuccess(payload.id ? '修改成功' : '新增成功'); this.giftOpen = false; this.loadCatalog() }).finally(() => { this.saving = false })

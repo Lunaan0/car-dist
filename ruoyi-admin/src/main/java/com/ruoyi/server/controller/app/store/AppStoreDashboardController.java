@@ -82,8 +82,10 @@ public class AppStoreDashboardController {
     @Operation(summary = "查询门店人员详情", description = "仅允许店长查询本门店销售人员的业绩与订单统计。")
     @GetMapping("/employees/{employeeUserId}")
     public AjaxResult employee(
-        @Parameter(description = "人员分销用户ID", required = true) @PathVariable Long employeeUserId) {
-        return AjaxResult.success(storeDashboardService.getEmployee(getRequiredDistUserId(), employeeUserId));
+        @Parameter(description = "人员分销用户ID", required = true) @PathVariable Long employeeUserId,
+        @Parameter(description = "人员统计周期：累计、本月或本周")
+        @RequestParam(defaultValue = "month") String statsPeriod) {
+        return AjaxResult.success(storeDashboardService.getEmployee(getRequiredDistUserId(), employeeUserId, statsPeriod));
     }
 
     @Operation(summary = "查询门店成员列表", description = "根据当前店长登录态返回本门店销售成员的数据库原始字段，不进行手机号脱敏或业绩统计。")

@@ -11,6 +11,7 @@ import com.ruoyi.server.entity.domain.DistAfterSaleCase;
 import com.ruoyi.server.entity.domain.DistFinanceLedger;
 import com.ruoyi.server.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.server.entity.domain.DistOwnerSalesmanAttribution;
+import com.ruoyi.server.entity.domain.DistReferralRecord;
 import com.ruoyi.server.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.server.entity.domain.DistRescueOrder;
 import com.ruoyi.server.entity.domain.DistServiceTechnician;
@@ -36,6 +37,7 @@ import com.ruoyi.server.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.server.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.server.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.server.mapper.DistOwnerSalesmanAttributionMapper;
+import com.ruoyi.server.mapper.DistReferralRecordMapper;
 import com.ruoyi.server.mapper.DistRescueOrderMapper;
 import com.ruoyi.server.mapper.DistSalesLeadPlanMapper;
 import com.ruoyi.server.mapper.DistServiceTechnicianMapper;
@@ -81,6 +83,7 @@ public class AppStoreDashboardService {
     private final ICarOrderService carOrderService;
     private final AppFinanceService appFinanceService;
     private final IDistReferralIncomeDetailService incomeDetailService;
+    private final DistReferralRecordMapper referralRecordMapper;
     private final DistSalesLeadPlanMapper salesLeadPlanMapper;
     private final AppTokenService appTokenService;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
@@ -677,6 +680,13 @@ public class AppStoreDashboardService {
     }
 
     public AppStoreEmployeeVO getEmployee(Long managerUserId, Long employeeUserId) {
+        return getEmployee(managerUserId, employeeUserId, "month");
+    }
+
+    /**
+     * 查询人员详情并使用人员列表当前选择的统计周期；旧调用继续沿用本月口径。
+     */
+    public AppStoreEmployeeVO getEmployee(Long managerUserId, Long employeeUserId, String statsPeriod) {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser employee = distUserService.getById(employeeUserId);
         if (employee == null || !Objects.equals(context.storeId, employee.getStoreId())
@@ -685,7 +695,9 @@ public class AppStoreDashboardService {
             throw new ServiceException("人员不存在或不属于当前门店");
         }
         EmployeeRoles roles = loadEmployeeRoles(context.storeId, Collections.singletonList(employee));
-        return buildEmployee(employee, loadEmployeeStatistics(context.storeId, Collections.singletonList(employee)), roles);
+        EmployeeStatisticsRange range = resolveEmployeeStatisticsRange(statsPeriod);
+        return buildEmployee(employee,
+            loadEmployeeStatistics(context.storeId, Collections.singletonList(employee), range), roles);
     }
 
     /**
@@ -810,9 +822,10 @@ public class AppStoreDashboardService {
         Map<Long, Integer> afterSaleCountByUser = countAfterSaleCasesBySalesman(storeId, employeeUserIds, range);
         Map<Long, Integer> maintenanceCountByUser = countMaintenanceOrdersBySalesman(storeId, employeeUserIds, range);
         Map<Long, Integer> rescueCountByUser = countRescueOrdersBySalesman(storeId, employeeUserIds, range);
+        Map<Long, Integer> referralCountByUser = countCarReferralsBySalesman(employeeUserIds, range);
 
         return new EmployeeStatistics(ordersByUser, commissionByUser,
-            accessoryCountByUser, afterSaleCountByUser, maintenanceCountByUser, rescueCountByUser);
+            referralCountByUser, accessoryCountByUser, afterSaleCountByUser, maintenanceCountByUser, rescueCountByUser);
     }
 
     private AppStoreEmployeeVO buildEmployee(DistUser employee, EmployeeStatistics statistics, EmployeeRoles roles) {
@@ -826,6 +839,10 @@ public class AppStoreDashboardService {
         int afterSaleCount = statistics.afterSaleCountByUser.getOrDefault(employee.getId(), 0);
         int maintenanceCount = statistics.maintenanceCountByUser.getOrDefault(employee.getId(), 0);
         int rescueCount = statistics.rescueCountByUser.getOrDefault(employee.getId(), 0);
+        int referralCount = statistics.referralCountByUser.getOrDefault(employee.getId(), 0);
+        int carOrderCount = orders.size();
+        // “全部订单”对应详情页展示的六类业务记录总和；列表 orderCount 继续表示购车订单数。
+        int allOrderCount = carOrderCount + accessoryCount + afterSaleCount + maintenanceCount + rescueCount;
         boolean managerApplication = isManagerPromotionInProgress(employee, roles.roleMap());
         boolean pendingApproval = "pending".equals(employee.getJobStatus()) || managerApplication;
         boolean supervisor = isEffectiveMarketingManager(employee, roles);
@@ -836,8 +853,9 @@ public class AppStoreDashboardService {
             .staffRole(supervisor ? "sales_supervisor" : "salesman")
             .applicationType(pendingApproval
                 ? (managerApplication ? "sales_supervisor" : "salesman") : null)
-            .orderCount(orders.size()).dealCount(dealCount)
+            .orderCount(carOrderCount).dealCount(dealCount)
             .salesAmountCents(salesAmountCents).commissionCents(commissionCents)
+            .referralCount(referralCount).allOrderCount(allOrderCount).carOrderCount(carOrderCount)
             .accessoryOrderCount(accessoryCount).afterSaleOrderCount(afterSaleCount)
             .homeServiceCount(maintenanceCount).rescueOrderCount(rescueCount).build();
     }
@@ -929,6 +947,30 @@ public class AppStoreDashboardService {
             .lt(endExclusive != null, CarOrder::getCreateTime, endExclusive);
         List<CarOrder> orders = carOrderService.list(wrapper);
         return orders == null ? Collections.emptyList() : orders;
+    }
+
+    /**
+     * 转介绍数沿用车主端推车推荐统计口径：按推荐人和周期计数，排除已取消记录。
+     */
+    private Map<Long, Integer> countCarReferralsBySalesman(List<Long> employeeUserIds,
+                                                            EmployeeStatisticsRange range) {
+        if (employeeUserIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<DistReferralRecord> records = referralRecordMapper.selectList(
+            new LambdaQueryWrapper<DistReferralRecord>()
+                .in(DistReferralRecord::getReferrerId, employeeUserIds)
+                .eq(DistReferralRecord::getReferralType, "car")
+                .and(wrapper -> wrapper.ne(DistReferralRecord::getStatus, "cancelled")
+                    .or().isNull(DistReferralRecord::getStatus))
+                .ge(range.startInclusive() != null, DistReferralRecord::getCreateTime, range.startInclusive())
+                .lt(range.endExclusive() != null, DistReferralRecord::getCreateTime, range.endExclusive()));
+        if (records == null) {
+            return Collections.emptyMap();
+        }
+        return records.stream()
+            .filter(record -> record.getReferrerId() != null)
+            .collect(Collectors.groupingBy(DistReferralRecord::getReferrerId, Collectors.summingInt(record -> 1)));
     }
 
     /** 收益流水是佣金的事实来源；取消流水不计入，冲正流水以负金额参与净额汇总。 */
@@ -1047,21 +1089,28 @@ public class AppStoreDashboardService {
      * 按业务员维度统计指定周期的售后工单数量。
      *
      * <p>售后工单通过 {@code carOrderId} 关联购车订单，再通过购车订单的 {@code referrerUserId} 归属业务员。
-     * 先查询门店内所选周期的购车订单 ID，再统计关联的售后工单，按业务员分组计数。</p>
+     * 统计周期按售后工单自身的创建时间判断，不能限制关联购车订单的创建时间，否则老车主本期产生的售后工单会漏计。</p>
      */
     private Map<Long, Integer> countAfterSaleCasesBySalesman(Long storeId, List<Long> employeeUserIds,
                                                               EmployeeStatisticsRange range) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<CarOrder> carOrders = listStoreEmployeeOrders(storeId, employeeUserIds,
-            range.startInclusive(), range.endExclusive());
+        List<CarOrder> carOrders = listStoreEmployeeOrders(storeId, employeeUserIds, null, null);
         if (carOrders.isEmpty()) {
             return Collections.emptyMap();
         }
         List<Long> carOrderIds = carOrders.stream().map(CarOrder::getId).filter(Objects::nonNull).collect(Collectors.toList());
+        if (carOrderIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
         List<DistAfterSaleCase> cases = afterSaleCaseMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCase>()
-            .in(DistAfterSaleCase::getCarOrderId, carOrderIds));
+            .in(DistAfterSaleCase::getCarOrderId, carOrderIds)
+            .ge(range.startInclusive() != null, DistAfterSaleCase::getCreateTime, range.startInclusive())
+            .lt(range.endExclusive() != null, DistAfterSaleCase::getCreateTime, range.endExclusive()));
+        if (cases == null || cases.isEmpty()) {
+            return Collections.emptyMap();
+        }
         Map<Long, Long> carOrderToSalesman = carOrders.stream()
             .filter(order -> order.getId() != null && order.getReferrerUserId() != null)
             .collect(Collectors.toMap(CarOrder::getId, CarOrder::getReferrerUserId, (a, b) -> a));
@@ -1136,6 +1185,7 @@ public class AppStoreDashboardService {
     private record EmployeeStatistics(
         Map<Long, List<CarOrder>> ordersByUser,
         Map<Long, Long> commissionByUser,
+        Map<Long, Integer> referralCountByUser,
         Map<Long, Integer> accessoryCountByUser,
         Map<Long, Integer> afterSaleCountByUser,
         Map<Long, Integer> maintenanceCountByUser,

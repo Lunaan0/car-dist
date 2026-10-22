@@ -40,7 +40,7 @@ public class AgentNotificationService {
         "performance", "system_announcement", "benefit", "exception", "maintenance_appointment_change",
         "technician_order_assignment", "vehicle_maintenance_due", "repayment_overdue",
         "repayment_due_reminder", "store_staff_application", "owner_license_formal_doc_rejected",
-        "agent_work_plan");
+        "agent_work_plan", "agent_operation_reminder");
 
     private final SalesmanNotificationMapper mapper;
     private final DistOrderMapper orderMapper;

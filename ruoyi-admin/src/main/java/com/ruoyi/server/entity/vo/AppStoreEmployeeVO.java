@@ -29,6 +29,11 @@ public class AppStoreEmployeeVO {
     private Integer dealCount;
     private Long salesAmountCents;
     private Long commissionCents;
+    /** 当前统计周期内有效的推车转介绍人数，不含已取消记录。 */
+    private Integer referralCount;
+    /** 详情页各订单类型卡片的总数；列表中的 orderCount 仍保持购车订单口径。 */
+    private Integer allOrderCount;
+    private Integer carOrderCount;
     private Integer accessoryOrderCount;
     private Integer afterSaleOrderCount;
     private Integer homeServiceCount;

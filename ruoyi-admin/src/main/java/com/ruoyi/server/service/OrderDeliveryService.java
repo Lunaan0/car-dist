@@ -25,6 +25,7 @@ import com.ruoyi.server.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
@@ -33,6 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -70,6 +72,7 @@ public class OrderDeliveryService {
     private final CarOrderFlowLogService flowLogService;
     private final IBusinessOutboxService outboxService;
     private final ObjectStorageService objectStorageService;
+    private final S3ObjectStorageProperties objectStorageProperties;
 
     public OrderDeliveryVO getForAdmin(Long orderId) {
         assertAdminVehiclePurchaseOrderExists(orderId);
@@ -281,12 +284,22 @@ public class OrderDeliveryService {
     public String downloadForLicenseDepartment(Long orderId, Long materialId) {
         assertAdminVehiclePurchaseOrderExists(orderId);
         CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
-        return objectStorageService.createPresignedDownloadUrl(null, material.getObjectKey(), material.getFileName());
+        return objectStorageService.createPresignedDownloadUrl(
+            privateBucket(), material.getObjectKey(), material.getFileName());
     }
 
     public String previewForStore(Long storeUserId, Long orderId, Long materialId) {
         assertStoreOrder(storeUserId, orderId);
         return preview(orderId, materialId);
+    }
+
+    /** 门店 App 经业务服务域名读取附件，避免手机直接访问 RustFS 内网地址。 */
+    public TemporaryDeliveryFile downloadForStore(Long storeUserId, Long orderId, Long materialId) {
+        assertStoreOrder(storeUserId, orderId);
+        CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
+        Path temporaryFile = objectStorageService.downloadPrivateObjectToTemporaryFile(
+            privateBucket(), material.getObjectKey());
+        return new TemporaryDeliveryFile(temporaryFile, material.getContentType());
     }
 
     public String previewForOwner(Long ownerUserId, Long orderId, Long materialId) {
@@ -405,7 +418,7 @@ public class OrderDeliveryService {
         // 历史版本可复用同一私有文件，只有完全没有引用时才删除对象，避免破坏审计快照。
         if (materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
             .eq(CarOrderDeliveryMaterial::getObjectKey, material.getObjectKey())) == 0) {
-            objectStorageService.delete(null, material.getObjectKey());
+            objectStorageService.delete(privateBucket(), material.getObjectKey());
         }
     }
 
@@ -609,8 +622,19 @@ public class OrderDeliveryService {
 
     private String preview(Long orderId, Long materialId) {
         CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
-        return objectStorageService.createPresignedPreviewUrl(null, material.getObjectKey());
+        return objectStorageService.createPresignedPreviewUrl(privateBucket(), material.getObjectKey());
     }
+
+    /** 交车资料上传到私有桶；读、删、下载必须显式指定同一桶，不能让空值回退到公开桶。 */
+    private String privateBucket() {
+        String bucket = objectStorageProperties.getPrivateBucket();
+        if (bucket == null || bucket.isBlank()) {
+            throw new ServiceException("未配置私有文件桶");
+        }
+        return bucket.trim();
+    }
+
+    public record TemporaryDeliveryFile(Path path, String contentType) {}
 
     /** 资料 ID 必须落在当前订单任一交付轮次内，历史轮次也允许只读查看。 */
     private CarOrderDeliveryMaterial requireMaterial(Long orderId, Long materialId) {

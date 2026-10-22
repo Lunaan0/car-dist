@@ -1,6 +1,7 @@
 package com.ruoyi.server.entity.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ruoyi.common.core.domain.BaseEntity;
@@ -25,6 +26,10 @@ public class CarGift extends BaseEntity {
 
     private String categoryName;
 
+    private String imageObjectKey;
+
+    /** 由服务层按当前对象存储配置生成，仅作为历史 API 图片展示字段返回。 */
+    @TableField(exist = false)
     private String imageUrl;
 
     private String specification;

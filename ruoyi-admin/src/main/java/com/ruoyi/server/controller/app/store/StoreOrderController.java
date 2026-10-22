@@ -11,6 +11,7 @@ import com.ruoyi.server.entity.dto.ServiceOrderCancelDTO;
 import com.ruoyi.server.entity.vo.OrderDeliveryMaterialVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryVO;
+import com.ruoyi.server.entity.vo.StoreCarOrderExportVO;
 import com.ruoyi.server.service.SalesmanOrderService;
 import com.ruoyi.server.entity.dto.StoreServiceOrderQueryDTO;
 import com.ruoyi.server.service.StoreOrderCenterService;
@@ -69,6 +70,14 @@ public class StoreOrderController {
     @GetMapping("/cars/{orderId}")
     public AjaxResult carOrderDetail(@PathVariable Long orderId) {
         return AjaxResult.success(salesmanOrderService.getCarOrderDetailForStore(getRequiredDistUserId(), orderId));
+    }
+
+    @Log(title = "门店购车订单", businessType = BusinessType.EXPORT)
+    @Operation(summary = "导出购车订单", description = "导出当前门店可见的单张购车订单基础信息、车辆信息和费用明细。")
+    @GetMapping("/cars/{orderId}/export")
+    public void exportCarOrder(@PathVariable Long orderId, HttpServletResponse response) {
+        new ExcelUtil<>(StoreCarOrderExportVO.class).exportExcel(response,
+            salesmanOrderService.listCarOrderExportForStore(getRequiredDistUserId(), orderId), "购车订单");
     }
 
     @Operation(summary = "确认门店购车订单定金", description = "仅允许当前门店在后台待确认阶段设置购车定金金额，成功后订单进入待支付定金阶段。")
@@ -216,6 +225,34 @@ public class StoreOrderController {
     @GetMapping("/cars/{orderId}/delivery/materials/{materialId}/preview")
     public AjaxResult previewDeliveryMaterial(@PathVariable Long orderId, @PathVariable Long materialId) {
         return AjaxResult.success(orderDeliveryService.previewForStore(getRequiredDistUserId(), orderId, materialId));
+    }
+
+    @Operation(summary = "读取门店订单交车资料", description = "校验本门店订单和资料归属后，经 App 服务域名返回私有文件内容。")
+    @GetMapping("/cars/{orderId}/delivery/materials/{materialId}/content/{extension}")
+    public void deliveryMaterialContent(@PathVariable Long orderId,
+                                        @PathVariable Long materialId,
+                                        @PathVariable String extension,
+                                        HttpServletResponse response) throws java.io.IOException {
+        if (extension == null || !extension.matches("(?i)[a-z0-9]{1,10}")) {
+            throw new ServiceException("交车资料格式参数无效");
+        }
+
+        OrderDeliveryService.TemporaryDeliveryFile file = orderDeliveryService.downloadForStore(
+            getRequiredDistUserId(), orderId, materialId);
+        Path temporaryFile = file.path();
+        try {
+            response.setContentType(file.contentType() == null ? "application/octet-stream" : file.contentType());
+            response.setHeader("Content-Disposition", "inline; filename=\"delivery-material." + extension + "\"");
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(Files.size(temporaryFile));
+            try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                inputStream.transferTo(response.getOutputStream());
+                response.flushBuffer();
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile);
+        }
     }
 
     @Log(title = "门店配件订单", businessType = BusinessType.EXPORT)

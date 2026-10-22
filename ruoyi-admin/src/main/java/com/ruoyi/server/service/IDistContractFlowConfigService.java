@@ -31,7 +31,5 @@ public interface IDistContractFlowConfigService {
 
     Map<String, Object> metadata();
 
-    List<String> fieldSources();
-
     Map<String, Object> resolutionPreview(String contractType, Long companyId, String roleType, String bizType);
 }

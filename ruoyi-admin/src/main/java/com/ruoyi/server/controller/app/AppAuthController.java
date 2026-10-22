@@ -1,11 +1,11 @@
 package com.ruoyi.server.controller.app;
 
 import com.ruoyi.server.entity.dto.*;
-import com.ruoyi.server.service.IDistStoreAgentUpgradeApplicationService;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.server.service.AppTokenService;
 import com.ruoyi.server.service.IAppAuthService;
+import com.ruoyi.server.service.IDistRegionPromotionApplicationService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -30,7 +30,7 @@ public class AppAuthController {
 
     private final IAppAuthService appAuthService;
     private final AppTokenService appTokenService;
-    private final IDistStoreAgentUpgradeApplicationService storeAgentUpgradeService;
+    private final IDistRegionPromotionApplicationService regionPromotionService;
 
     @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。移动 App 微信授权可同步昵称和头像，资料授权失败仍可继续实名绑定；服务端不向客户端返回 access_token 或未脱敏实名。")
     @PostMapping("/login")
@@ -55,13 +55,13 @@ public class AppAuthController {
     @Operation(summary = "发送代理首次设置密码短信", description = "根据一次性设置凭证向代理账号手机号发送设置密码短信。")
     @PostMapping("/agent/password/setup/sms-code/send")
     public AjaxResult sendAgentPasswordSetupSms(@Valid @RequestBody AppAgentPasswordSetupSmsDTO dto) {
-        storeAgentUpgradeService.sendSetupSms(dto); return AjaxResult.success();
+        regionPromotionService.sendSetupSms(dto); return AjaxResult.success();
     }
 
     @Operation(summary = "设置代理首次登录密码", description = "使用一次性凭证为升级创建的代理账号设置 App 登录密码。")
     @PostMapping("/agent/password/setup")
     public AjaxResult setupAgentPassword(@Valid @RequestBody AppAgentPasswordSetupDTO dto) {
-        storeAgentUpgradeService.setupPassword(dto); return AjaxResult.success();
+        regionPromotionService.setupPassword(dto); return AjaxResult.success();
     }
 
     @Operation(summary = "查询业务员注册可选门店", description = "仅返回启用门店的 ID、名称和地址，供未登录的业务员注册页选择申请加入的门店。")

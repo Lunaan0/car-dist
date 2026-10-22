@@ -14,7 +14,7 @@ public interface CarGiftMapper extends BaseMapper<CarGift> {
     @Select("SELECT * FROM car_gift WHERE id = #{id} FOR UPDATE")
     CarGift selectByIdForUpdate(@Param("id") Long id);
 
-    @org.apache.ibatis.annotations.Select("<script>SELECT id, gift_name, category_name, image_url, specification, unit, reference_price_cents FROM car_gift WHERE status = 'enabled' <if test='keyword != null and keyword != \"\"'>AND (gift_name LIKE CONCAT('%', #{keyword}, '%') OR category_name LIKE CONCAT('%', #{keyword}, '%') OR specification LIKE CONCAT('%', #{keyword}, '%'))</if> ORDER BY sort_order ASC, gift_name ASC, id ASC LIMIT #{offset}, #{limit}</script>")
+    @org.apache.ibatis.annotations.Select("<script>SELECT id, gift_name, category_name, image_object_key, specification, unit, reference_price_cents FROM car_gift WHERE status = 'enabled' <if test='keyword != null and keyword != \"\"'>AND (gift_name LIKE CONCAT('%', #{keyword}, '%') OR category_name LIKE CONCAT('%', #{keyword}, '%') OR specification LIKE CONCAT('%', #{keyword}, '%'))</if> ORDER BY sort_order ASC, gift_name ASC, id ASC LIMIT #{offset}, #{limit}</script>")
     List<CarGiftOptionVO> selectStoreOptions(@Param("keyword") String keyword,
                                               @Param("offset") Integer offset,
                                               @Param("limit") Integer limit);

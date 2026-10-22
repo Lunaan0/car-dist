@@ -17,6 +17,7 @@ public class CarOrderGiftManageVO {
     private String storeName;
     private Long giftId;
     private String giftName;
+    private String giftImageObjectKey;
     private String giftImage;
     private String specification;
     private String unit;

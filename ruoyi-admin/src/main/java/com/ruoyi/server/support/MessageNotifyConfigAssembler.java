@@ -25,7 +25,7 @@ import java.util.Set;
 public class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果、正式双证驳回、门店代理升级申请和代理工作计划二十二类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果、正式双证驳回、门店代理升级申请、代理工作计划和运营督办二十三类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
         "system_announcement", "benefit", "exception", "order_department_task", "maintenance_appointment_change", "technician_order_assignment",
@@ -33,7 +33,7 @@ public class MessageNotifyConfigAssembler {
         "vehicle_maintenance_due",
         "repayment_overdue", "repayment_due_reminder", "store_staff_application",
         "marketing_manager_application_result", "owner_license_formal_doc_rejected",
-        "store_agent_upgrade_submitted", "agent_work_plan");
+        "store_agent_upgrade_submitted", "agent_work_plan", "agent_operation_reminder");
 
     /**
      * 标准场景的唯一变量目录。运行时生产者、模板保存校验和配置页选择器均以这里的 key 为契约，
@@ -61,7 +61,8 @@ public class MessageNotifyConfigAssembler {
         Map.entry("marketing_manager_application_result", variables("reviewResult", "审核结果", "reviewRemark", "审核说明")),
         Map.entry("owner_license_formal_doc_rejected", variables("documentName", "资料名称", "reviewRemark", "驳回原因")),
         Map.entry("store_agent_upgrade_submitted", variables("storeName", "申请门店")),
-        Map.entry("agent_work_plan", variables("content", "工作计划通知内容"))
+        Map.entry("agent_work_plan", variables("content", "工作计划通知内容")),
+        Map.entry("agent_operation_reminder", variables("content", "督办内容"))
     );
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
@@ -322,6 +323,12 @@ public class MessageNotifyConfigAssembler {
                 target.setSmsEnabled(false);
                 target.setWechatEnabled(false);
             }
+            if ("agent_operation_reminder".equals(sceneCode)) {
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
             scenes.add(target);
         }
         config.setSceneConfigs(scenes);
@@ -369,6 +376,13 @@ public class MessageNotifyConfigAssembler {
             }
             if ("marketing_manager_application_result".equals(sceneCode)) {
                 // 审批结果属于申请人个人站内信，不允许误开外部渠道造成重复触达。
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
+            if ("agent_operation_reminder".equals(sceneCode)) {
+                // 运营督办只生成下级代理的站内消息，配置页不得误开短信或微信渠道。
                 target.setSceneEnabled(true);
                 target.setAppPushEnabled(true);
                 target.setSmsEnabled(false);
@@ -452,6 +466,9 @@ public class MessageNotifyConfigAssembler {
         }
         if ("agent_work_plan".equals(sceneCode)) {
             return withTemplateVariables(buildAgentWorkPlanScene());
+        }
+        if ("agent_operation_reminder".equals(sceneCode)) {
+            return withTemplateVariables(buildAgentOperationReminderScene());
         }
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if (repaymentScene != null) {
@@ -553,6 +570,32 @@ public class MessageNotifyConfigAssembler {
         scene.setWechatPagePath("/pages-sub/agent/work-plans");
         scene.setWechatContentExample("本场景不发送微信订阅消息");
         scene.setSortOrder(SCENE_ORDER.indexOf("agent_work_plan") + 1);
+        scene.setRemark("仅生成代理端个人站内通知，不发送短信和微信");
+        return scene;
+    }
+
+    /** 运营督办只生成直属下级代理的个人站内消息，不使用短信或微信渠道。 */
+    private DistMessageNotifySceneDTO buildAgentOperationReminderScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("agent_operation_reminder");
+        scene.setSceneName("运营督办");
+        scene.setBusinessTypeCode("agent_reminder");
+        scene.setBusinessTypeName("运营督办");
+        scene.setSceneDescription("直属上级向下级代理发起督办后，在代理消息中心生成站内消息");
+        scene.setTriggerTimingCode("reminder_created");
+        scene.setTriggerTimingName("上级代理发起督办后");
+        scene.setReceiverScope("督办接收代理");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("收到运营督办");
+        scene.setAppPushContentTemplate("{content}");
+        scene.setAppPushRedirectPath("/pages-sub/agent/notifications");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages-sub/agent/notifications");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("agent_operation_reminder") + 1);
         scene.setRemark("仅生成代理端个人站内通知，不发送短信和微信");
         return scene;
     }
@@ -722,6 +765,7 @@ public class MessageNotifyConfigAssembler {
         if ("technician_order_assignment".equals(sceneCode)) return "技师服务派单";
         if ("technician_order_reminder".equals(sceneCode)) return "技师接单提醒";
         if ("agent_work_plan".equals(sceneCode)) return "代理工作计划";
+        if ("agent_operation_reminder".equals(sceneCode)) return "运营督办";
         return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
     }
 

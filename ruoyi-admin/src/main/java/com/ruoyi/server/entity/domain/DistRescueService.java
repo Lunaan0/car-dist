@@ -41,6 +41,9 @@ public class DistRescueService extends BaseEntity {
      */
     private String icon;
 
+    /** 上传图标的公开对象键；内置图标继续使用 icon 字段中的文件名。 */
+    private String iconObjectKey;
+
     /**
      * 起步价
      */

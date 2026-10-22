@@ -19,7 +19,11 @@ public class CarGiftSaveDTO {
     @Size(max = 64, message = "礼品分类不能超过64个字符")
     private String categoryName;
 
-    @Size(max = 500, message = "礼品图片地址不能超过500个字符")
+    @Size(max = 512, message = "礼品图片对象键不能超过512个字符")
+    private String imageObjectKey;
+
+    /** 旧版调用方仍传图片 URL 时的兼容入参；新调用方应只提交 imageObjectKey。 */
+    @Size(max = 1000, message = "礼品图片地址不能超过1000个字符")
     private String imageUrl;
 
     @Size(max = 255, message = "规格说明不能超过255个字符")

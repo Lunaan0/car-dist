@@ -4,14 +4,13 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.Data;
 
 import java.util.ArrayList;
 import java.util.List;
 
-    /** 后台电子签流程配置保存参数。仅暴露供应商无关白名单字段，不接受任意 JSON。 */
+    /** 历史电子签流程配置请求参数。 */
 @Data
 public class DistContractFlowConfigSaveDTO {
     private Long id;
@@ -40,8 +39,6 @@ public class DistContractFlowConfigSaveDTO {
     @Valid
     @NotEmpty(message = "至少配置一个流程参与方")
     private List<ParticipantSaveDTO> participants = new ArrayList<>();
-    @Valid
-    private List<FieldMappingSaveDTO> fieldMappings = new ArrayList<>();
 
     @Data
     public static class ParticipantSaveDTO {
@@ -59,17 +56,4 @@ public class DistContractFlowConfigSaveDTO {
         private Boolean enabled = Boolean.TRUE;
     }
 
-    @Data
-    public static class FieldMappingSaveDTO {
-        @NotBlank(message = "模板控件 ID 不能为空")
-        @Size(max = 200, message = "模板控件 ID 不能超过200个字符")
-        private String componentId;
-        @Size(max = 120, message = "业务字段不能超过120个字符")
-        private String sourceKey;
-        private String valueType = "TEXT";
-        private String transformType = "TEXT";
-        private Boolean required = Boolean.FALSE;
-        private String defaultValue;
-        private Boolean enabled = Boolean.TRUE;
-    }
 }

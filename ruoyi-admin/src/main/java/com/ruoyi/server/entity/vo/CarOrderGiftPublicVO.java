@@ -15,6 +15,7 @@ public class CarOrderGiftPublicVO {
     private Long id;
     private Long giftId;
     private String giftName;
+    private String giftImageObjectKey;
     private String giftImage;
     private String specification;
     private Integer quantity;

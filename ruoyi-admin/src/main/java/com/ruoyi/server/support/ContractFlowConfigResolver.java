@@ -3,14 +3,12 @@ package com.ruoyi.server.support;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractFlowConfig;
-import com.ruoyi.server.entity.domain.DistContractFlowFieldMapping;
 import com.ruoyi.server.entity.domain.DistContractFlowParticipant;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.mapper.DistContractFlowConfigMapper;
-import com.ruoyi.server.mapper.DistContractFlowFieldMappingMapper;
 import com.ruoyi.server.mapper.DistContractFlowParticipantMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -33,7 +31,6 @@ import java.util.Map;
 public class ContractFlowConfigResolver {
     private final DistContractFlowConfigMapper configMapper;
     private final DistContractFlowParticipantMapper participantMapper;
-    private final DistContractFlowFieldMappingMapper fieldMappingMapper;
     private final DistCompanyMapper companyMapper;
     private final ObjectMapper objectMapper;
 
@@ -149,12 +146,6 @@ public class ContractFlowConfigResolver {
             .orderByAsc(DistContractFlowParticipant::getSignOrder));
     }
 
-    public List<DistContractFlowFieldMapping> fieldMappings(Long configId) {
-        return fieldMappingMapper.selectList(new LambdaQueryWrapper<DistContractFlowFieldMapping>()
-            .eq(DistContractFlowFieldMapping::getFlowConfigId, configId)
-            .eq(DistContractFlowFieldMapping::getEnabled, true));
-    }
-
     private boolean matches(DistContractFlowConfig item, Long companyId, String companyType,
                             String roleType, String bizType) {
         if ("COMPANY".equalsIgnoreCase(item.getScopeType()) && !java.util.Objects.equals(item.getCompanyId(), companyId)) return false;
@@ -196,7 +187,6 @@ public class ContractFlowConfigResolver {
         snapshot.put("customShowMap", config.getCustomShowMap());
         snapshot.put("archivePolicy", config.getArchivePolicy());
         snapshot.put("participants", participants(config.getId()));
-        snapshot.put("fieldMappings", fieldMappings(config.getId()));
         return snapshot;
     }
 }

@@ -26,6 +26,7 @@ import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.CarGiftMapper;
 import com.ruoyi.server.mapper.CarOrderGiftMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
+import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -59,23 +60,26 @@ public class CarOrderGiftService {
     private final IOrderService orderService;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+    private final ObjectStorageService objectStorageService;
 
     @Autowired
     public CarOrderGiftService(CarOrderGiftMapper carOrderGiftMapper, CarGiftMapper carGiftMapper,
                                DistOrderMapper distOrderMapper, IOrderService orderService,
-                               IDistUserService distUserService, IDistStoreService distStoreService) {
+                               IDistUserService distUserService, IDistStoreService distStoreService,
+                               ObjectStorageService objectStorageService) {
         this.carOrderGiftMapper = carOrderGiftMapper;
         this.carGiftMapper = carGiftMapper;
         this.distOrderMapper = distOrderMapper;
         this.orderService = orderService;
         this.distUserService = distUserService;
         this.distStoreService = distStoreService;
+        this.objectStorageService = objectStorageService;
     }
 
-    /** 兼容仅覆盖后台订单礼品规则的旧单元测试；门店接口由六参数构造器注入门店依赖。 */
+    /** 兼容仅覆盖后台订单礼品规则的旧单元测试构造方式。 */
     public CarOrderGiftService(CarOrderGiftMapper carOrderGiftMapper, CarGiftMapper carGiftMapper,
                                DistOrderMapper distOrderMapper, IOrderService orderService) {
-        this(carOrderGiftMapper, carGiftMapper, distOrderMapper, orderService, null, null);
+        this(carOrderGiftMapper, carGiftMapper, distOrderMapper, orderService, null, null, null);
     }
 
     public IPage<CarOrderGiftManageVO> listPage(CarOrderGiftQueryDTO queryDTO) {
@@ -85,7 +89,9 @@ public class CarOrderGiftService {
         query.setGiftName(trimToNull(query.getGiftName()));
         Page<CarOrderGiftManageVO> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
-        return carOrderGiftMapper.selectManagePage(page, query, null);
+        IPage<CarOrderGiftManageVO> result = carOrderGiftMapper.selectManagePage(page, query, null);
+        result.getRecords().forEach(this::attachImageUrl);
+        return result;
     }
 
     public List<CarOrderGiftOrderOptionVO> listOrderOptions(CarOrderGiftOrderOptionQueryDTO queryDTO) {
@@ -103,12 +109,17 @@ public class CarOrderGiftService {
         if (keyword != null && keyword.length() > 100) throw new ServiceException("搜索关键词不能超过100个字符");
         int pageNum = query.getPageNum() == null ? 1 : Math.max(1, query.getPageNum());
         int pageSize = query.getPageSize() == null ? 20 : Math.min(50, Math.max(1, query.getPageSize()));
-        return carGiftMapper.selectStoreOptions(keyword, (pageNum - 1) * pageSize, pageSize);
+        List<CarGiftOptionVO> options = carGiftMapper.selectStoreOptions(
+            keyword, (pageNum - 1) * pageSize, pageSize);
+        options.forEach(option -> option.setImageUrl(buildPublicImageUrl(option.getImageObjectKey())));
+        return options;
     }
 
     public List<CarOrderGiftPublicVO> listPublicByOrderId(Long orderId) {
         if (orderId == null) return List.of();
-        return carOrderGiftMapper.selectPublicByOrderId(orderId);
+        List<CarOrderGiftPublicVO> gifts = carOrderGiftMapper.selectPublicByOrderId(orderId);
+        gifts.forEach(this::attachImageUrl);
+        return gifts;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -390,10 +401,34 @@ public class CarOrderGiftService {
 
     private void copyGiftSnapshot(CarOrderGift record, CarGift gift) {
         record.setGiftNameSnapshot(gift.getGiftName());
-        record.setGiftImageSnapshot(gift.getImageUrl());
+        record.setGiftImageObjectKeySnapshot(gift.getImageObjectKey());
         record.setSpecificationSnapshot(gift.getSpecification());
         record.setUnitSnapshot(gift.getUnit());
         record.setReferencePriceCentsSnapshot(gift.getReferencePriceCents());
+    }
+
+    private void attachImageUrl(CarOrderGiftPublicVO gift) {
+        gift.setGiftImage(buildPublicImageUrl(gift.getGiftImageObjectKey()));
+    }
+
+    private void attachImageUrl(CarOrderGiftManageVO gift) {
+        gift.setGiftImage(buildPublicImageUrl(gift.getGiftImageObjectKey()));
+    }
+
+    private String buildPublicImageUrl(String objectKey) {
+        String normalized = trimToNull(objectKey);
+        if (normalized == null) {
+            return null;
+        }
+        if (objectStorageService == null) {
+            return normalized;
+        }
+        try {
+            return objectStorageService.buildPublicObjectUrl(normalized);
+        } catch (ServiceException exception) {
+            // 礼品图片失效时仍应返回其余订单礼品数据。
+            return null;
+        }
     }
 
     private void requireQuantity(Integer quantity) {
@@ -415,7 +450,7 @@ public class CarOrderGiftService {
                 .set(CarOrderGift::getGiftId, gift.getId())
                 .set(CarOrderGift::getGiftNameSnapshot, gift.getGiftName())
                 // 显式写入 null，确保新礼品没有图片或规格时不会残留旧礼品快照。
-                .set(CarOrderGift::getGiftImageSnapshot, gift.getImageUrl())
+                .set(CarOrderGift::getGiftImageObjectKeySnapshot, gift.getImageObjectKey())
                 .set(CarOrderGift::getSpecificationSnapshot, gift.getSpecification())
                 .set(CarOrderGift::getUnitSnapshot, gift.getUnit())
                 .set(CarOrderGift::getReferencePriceCentsSnapshot, gift.getReferencePriceCents())

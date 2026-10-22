@@ -66,6 +66,11 @@ public interface ObjectStorageService {
     String getPublicObjectUrl(String objectKey);
 
     /**
+     * 根据公开对象键构造访问地址但不查询对象是否存在，供列表等批量回显场景使用，避免逐条执行对象存储 HEAD 请求。
+     */
+    String buildPublicObjectUrl(String objectKey);
+
+    /**
      * 从公开桶稳定访问地址中解析对象键。业务接口应先按自身目录和资源归属校验该对象键，
      * 再生成短时读取地址，不能把前端传入的任意 URL 直接作为浏览器回显地址。
      */

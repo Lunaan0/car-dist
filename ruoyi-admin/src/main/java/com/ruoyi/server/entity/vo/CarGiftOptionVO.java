@@ -8,6 +8,7 @@ public class CarGiftOptionVO {
     private Long id;
     private String giftName;
     private String categoryName;
+    private String imageObjectKey;
     private String imageUrl;
     private String specification;
     private String unit;

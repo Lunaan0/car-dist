@@ -29,7 +29,7 @@ public class CarOrderGift extends BaseEntity {
 
     private String giftNameSnapshot;
 
-    private String giftImageSnapshot;
+    private String giftImageObjectKeySnapshot;
 
     private String specificationSnapshot;
 
