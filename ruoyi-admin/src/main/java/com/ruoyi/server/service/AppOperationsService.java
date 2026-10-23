@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** App 关于信息、版本发布和意见反馈的统一运营服务。 */
 @Service
@@ -50,6 +51,14 @@ public class AppOperationsService {
     private static final Set<String> VERSION_STATUSES = Set.of("draft", "published", "offline");
     private static final Set<String> FEEDBACK_STATUSES = Set.of("pending", "processing", "resolved", "closed");
     private static final Set<String> FEEDBACK_CATEGORIES = Set.of("功能异常", "使用建议", "账号问题", "数据问题", "其他");
+    private static final Set<String> LEGAL_CONTENT_TYPES = Set.of("url", "text");
+    private static final Pattern LEGAL_DANGEROUS_TAGS = Pattern.compile(
+        "(?is)<(script|style|iframe|object|embed|form|input|button|meta|link)[^>]*>.*?</\\1\\s*>"
+            + "|<(script|style|iframe|object|embed|form|input|button|meta|link)[^>]*/?>");
+    private static final Pattern LEGAL_EVENT_ATTRIBUTES = Pattern.compile(
+        "(?is)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
+    private static final Pattern LEGAL_UNSAFE_URL_ATTRIBUTES = Pattern.compile(
+        "(?is)\\s+(?:href|src|xlink:href)\\s*=\\s*(?:\"\\s*(?:javascript|data|vbscript|file)\\s*:[^\"]*\"|'\\s*(?:javascript|data|vbscript|file)\\s*:[^']*'|(?:javascript|data|vbscript|file)\\s*:[^\\s>]+)");
     private static final String RELEASE_FOLDER = "app-release/";
 
     private final DistAppConfigMapper configMapper;
@@ -72,8 +81,11 @@ public class AppOperationsService {
     public AppConfigVO getPublicConfig() {
         DistAppConfig config = getConfig();
         return AppConfigVO.builder().appName(config.getAppName()).appDescription(config.getAppDescription())
-            .customerServicePhone(config.getCustomerServicePhone()).userAgreementUrl(config.getUserAgreementUrl())
-            .privacyPolicyUrl(config.getPrivacyPolicyUrl()).build();
+            .customerServicePhone(config.getCustomerServicePhone())
+            .userAgreementType(defaultLegalType(config.getUserAgreementType()))
+            .userAgreementUrl(config.getUserAgreementUrl()).userAgreementContent(sanitizeLegalHtml(config.getUserAgreementContent()))
+            .privacyPolicyType(defaultLegalType(config.getPrivacyPolicyType()))
+            .privacyPolicyUrl(config.getPrivacyPolicyUrl()).privacyPolicyContent(sanitizeLegalHtml(config.getPrivacyPolicyContent())).build();
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -83,8 +95,15 @@ public class AppOperationsService {
         config.setAppName(dto.getAppName().trim());
         config.setAppDescription(trim(dto.getAppDescription()));
         config.setCustomerServicePhone(trim(dto.getCustomerServicePhone()));
-        config.setUserAgreementUrl(validateHttpsUrl(dto.getUserAgreementUrl(), "用户协议"));
-        config.setPrivacyPolicyUrl(validateHttpsUrl(dto.getPrivacyPolicyUrl(), "隐私政策"));
+        String agreementType = requireLegalType(dto.getUserAgreementType(), "用户协议");
+        String privacyType = requireLegalType(dto.getPrivacyPolicyType(), "隐私政策");
+        // 每类文档只保留当前选中的值，防止切换展示方式后旧链接或旧正文被误当成生效配置。
+        config.setUserAgreementType(agreementType);
+        config.setUserAgreementUrl("url".equals(agreementType) ? validateHttpsUrl(dto.getUserAgreementUrl(), "用户协议") : null);
+        config.setUserAgreementContent("text".equals(agreementType) ? sanitizeLegalHtml(dto.getUserAgreementContent()) : null);
+        config.setPrivacyPolicyType(privacyType);
+        config.setPrivacyPolicyUrl("url".equals(privacyType) ? validateHttpsUrl(dto.getPrivacyPolicyUrl(), "隐私政策") : null);
+        config.setPrivacyPolicyContent("text".equals(privacyType) ? sanitizeLegalHtml(dto.getPrivacyPolicyContent()) : null);
         if (config.getId() == null) configMapper.insert(config); else configMapper.updateById(config);
         return config;
     }
@@ -101,9 +120,7 @@ public class AppOperationsService {
         String downloadUrl = "android".equals(normalizedPlatform)
             ? resolvePublicUrl(version.getPackageObjectKey()) : version.getStoreUrl();
         // 原生端会直接下载并安装该地址；即使对象桶被误配为 HTTP，也不能把不安全地址下发到客户端。
-        if (StringUtils.isEmpty(downloadUrl) || !downloadUrl.startsWith("https://")) {
-            throw new ServiceException("已发布版本未配置 HTTPS 下载地址");
-        }
+        requireHttpsDownloadUrl(downloadUrl, normalizedPlatform);
         return AppVersionCheckVO.builder().updateAvailable(true).platform(normalizedPlatform)
             .versionName(version.getVersionName()).versionCode(version.getVersionCode())
             .releaseNotes(version.getReleaseNotes()).downloadUrl(downloadUrl)
@@ -132,6 +149,10 @@ public class AppOperationsService {
         }
         if ("ios".equals(platform) && StringUtils.isEmpty(storeUrl)) throw new ServiceException("iOS 版本必须配置 App Store 地址");
         PackageFingerprint packageFingerprint = "android".equals(platform) ? readAndroidPackageFingerprint(packageKey) : null;
+        if ("published".equals(status) && "android".equals(platform)) {
+            // 发布前验证最终公开地址，避免 App 检查更新时才发现只能生成 HTTP 链接。
+            requireHttpsDownloadUrl(objectStorageService.getPublicObjectUrl(packageKey), platform);
+        }
         DistAppVersion entity = dto.getId() == null ? new DistAppVersion() : requireVersion(dto.getId());
         BeanUtils.copyProperties(dto, entity);
         entity.setPlatform(platform); entity.setStatus(status); entity.setVersionName(dto.getVersionName().trim());
@@ -213,7 +234,36 @@ public class AppOperationsService {
     private DistAppFeedback requireFeedback(Long id) { DistAppFeedback f = feedbackMapper.selectById(id); if (f == null) throw new ServiceException("反馈不存在"); return f; }
     private String resolveStoreName(Long id) { DistStore s = id == null ? null : distStoreService.getById(id); return s == null ? null : s.getStoreName(); }
     private String requirePlatform(String value) { String v = trim(value); if (!PLATFORMS.contains(v)) throw new ServiceException("平台仅支持 android 或 ios"); return v; }
-    private String validateHttpsUrl(String value, String label) { String v = trim(value); if (StringUtils.isNotEmpty(v) && !v.startsWith("https://")) throw new ServiceException(label + "链接必须使用 HTTPS"); return v; }
+    private void requireHttpsDownloadUrl(String downloadUrl, String platform) {
+        if (StringUtils.isEmpty(downloadUrl) || !downloadUrl.regionMatches(true, 0, "https://", 0, 8)) {
+            String message = "android".equals(platform)
+                ? "Android 版本不能发布：对象存储公开地址不是 HTTPS。请将当前存储提供方的 *_PUBLIC_URL_PREFIX 配置为可从公网访问的 HTTPS 地址（例如 https://api.example.com/app/storage/public），重启后台后重试"
+                : "iOS 版本下载地址未配置为 HTTPS，请检查 App Store 地址";
+            throw new ServiceException(message);
+        }
+    }
+    private String validateHttpsUrl(String value, String label) {
+        String v = trim(value);
+        if (StringUtils.isNotEmpty(v) && (!v.startsWith("https://") || v.length() == "https://".length())) {
+            throw new ServiceException(label + "链接必须是有效的 HTTPS 地址");
+        }
+        return v;
+    }
+    private String requireLegalType(String value, String label) {
+        String type = StringUtils.defaultIfEmpty(trim(value), "url");
+        if (!LEGAL_CONTENT_TYPES.contains(type)) throw new ServiceException(label + "类型必须是网页地址或文本内容");
+        return type;
+    }
+    private String sanitizeLegalHtml(String html) {
+        if (StringUtils.isEmpty(html)) return null;
+        // 富文本 HTML 会在 App 的 rich-text 中展示；移除可执行标签、事件属性和危险协议，保留常规排版标签。
+        String sanitized = LEGAL_DANGEROUS_TAGS.matcher(html).replaceAll("");
+        sanitized = LEGAL_EVENT_ATTRIBUTES.matcher(sanitized).replaceAll("");
+        sanitized = LEGAL_UNSAFE_URL_ATTRIBUTES.matcher(sanitized).replaceAll("");
+        return sanitized.trim();
+    }
+    // 升级前创建的配置记录没有类型列值时，继续按原有 URL 方式展示，兼容已保存的 HTTPS 链接。
+    private String defaultLegalType(String value) { return StringUtils.defaultIfEmpty(value, "url"); }
     private String resolvePublicUrl(String key) { if (StringUtils.isEmpty(key)) return null; try { return objectStorageService.getPublicObjectUrl(key); } catch (Exception e) { return null; } }
     private String writeJson(List<String> value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("反馈附件保存失败"); } }
     private List<String> readJson(String value) { if (StringUtils.isEmpty(value)) return Collections.emptyList(); try { return objectMapper.readValue(value, new TypeReference<List<String>>() {}); } catch (Exception e) { return Collections.emptyList(); } }

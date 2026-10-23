@@ -6,8 +6,46 @@
           <el-form-item label="应用名称" prop="appName"><el-input v-model.trim="config.appName" maxlength="100" show-word-limit /></el-form-item>
           <el-form-item label="应用简介" prop="appDescription"><el-input v-model.trim="config.appDescription" type="textarea" :rows="4" maxlength="1000" show-word-limit /></el-form-item>
           <el-form-item label="客服电话" prop="customerServicePhone"><el-input v-model.trim="config.customerServicePhone" maxlength="32" /></el-form-item>
-          <el-form-item label="用户协议" prop="userAgreementUrl"><el-input v-model.trim="config.userAgreementUrl" placeholder="https://" /></el-form-item>
-          <el-form-item label="隐私政策" prop="privacyPolicyUrl"><el-input v-model.trim="config.privacyPolicyUrl" placeholder="https://" /></el-form-item>
+          <el-form-item label="法律与隐私信息" class="legal-config-item">
+            <section class="legal-entry">
+              <div class="legal-entry__head">
+                <span class="legal-entry__title">用户协议</span>
+                <el-radio-group v-model="config.userAgreementType" size="small">
+                  <el-radio-button label="url">网页地址</el-radio-button>
+                  <el-radio-button label="text">文本内容</el-radio-button>
+                </el-radio-group>
+              </div>
+              <template v-if="config.userAgreementType === 'text'">
+                <div class="legal-entry__field-label">协议正文</div>
+                <editor v-model="config.userAgreementContent" :min-height="270" :toolbar="legalEditorToolbar" :show-format-selectors="true" />
+                <div class="legal-entry__hint">字号和标题1–6只作用于选中文字；标题样式通过加粗和字号区分。列表、对齐仍作用于所在段落。</div>
+              </template>
+              <template v-else>
+                <div class="legal-entry__field-label">协议页面地址</div>
+                <el-input v-model.trim="config.userAgreementUrl" maxlength="500" placeholder="https://" />
+                <div class="legal-entry__hint">用户点击 App 内“用户协议”时，将打开此网页。</div>
+              </template>
+            </section>
+            <section class="legal-entry">
+              <div class="legal-entry__head">
+                <span class="legal-entry__title">隐私政策</span>
+                <el-radio-group v-model="config.privacyPolicyType" size="small">
+                  <el-radio-button label="url">网页地址</el-radio-button>
+                  <el-radio-button label="text">文本内容</el-radio-button>
+                </el-radio-group>
+              </div>
+              <template v-if="config.privacyPolicyType === 'text'">
+                <div class="legal-entry__field-label">隐私政策正文</div>
+                <editor v-model="config.privacyPolicyContent" :min-height="270" :toolbar="legalEditorToolbar" :show-format-selectors="true" />
+                <div class="legal-entry__hint">字号和标题1–6只作用于选中文字；标题样式通过加粗和字号区分。列表、对齐仍作用于所在段落。</div>
+              </template>
+              <template v-else>
+                <div class="legal-entry__field-label">隐私政策页面地址</div>
+                <el-input v-model.trim="config.privacyPolicyUrl" maxlength="500" placeholder="https://" />
+                <div class="legal-entry__hint">用户点击 App 内“隐私政策”时，将打开此网页。</div>
+              </template>
+            </section>
+          </el-form-item>
           <el-form-item><el-button v-hasPermi="['dist:appOperations:edit']" type="primary" :loading="configSaving" @click="submitConfig">保存配置</el-button></el-form-item>
         </el-form>
       </el-tab-pane>
@@ -24,7 +62,7 @@
 
       <el-tab-pane label="意见反馈" name="feedback">
         <el-form :inline="true" size="small"><el-form-item label="关键词"><el-input v-model.trim="feedbackQuery.keyword" clearable placeholder="用户/内容/联系方式"/></el-form-item><el-form-item label="状态"><el-select v-model="feedbackQuery.status" clearable><el-option v-for="s in feedbackStatuses" :key="s.value" :label="s.label" :value="s.value"/></el-select></el-form-item><el-form-item><el-button type="primary" @click="loadFeedback">查询</el-button></el-form-item></el-form>
-        <el-table v-loading="feedbackLoading" :data="feedback" border stripe><el-table-column label="用户" prop="username" width="120"/><el-table-column label="角色" prop="roleType" width="100"/><el-table-column label="门店" prop="storeName" min-width="150"/><el-table-column label="分类" prop="category" width="110"/><el-table-column label="反馈内容" prop="content" min-width="260" show-overflow-tooltip/><el-table-column label="状态" width="100"><template slot-scope="s"><el-tag :type="feedbackMeta(s.row.status).type">{{ feedbackMeta(s.row.status).label }}</el-tag></template></el-table-column><el-table-column label="提交时间" prop="createTime" width="165"/><el-table-column label="操作" width="90"><template slot-scope="s"><el-button type="text" @click="openFeedback(s.row)">查看处理</el-button></template></el-table-column></el-table>
+        <el-table v-loading="feedbackLoading" :data="feedback" border stripe><el-table-column label="用户" prop="username" width="120"/><el-table-column label="角色" width="100"><template slot-scope="s">{{ roleTypeLabel(s.row.roleType) }}</template></el-table-column><el-table-column label="门店" prop="storeName" min-width="150"/><el-table-column label="分类" prop="category" width="110"/><el-table-column label="反馈内容" prop="content" min-width="260" show-overflow-tooltip/><el-table-column label="状态" width="100"><template slot-scope="s"><el-tag :type="feedbackMeta(s.row.status).type">{{ feedbackMeta(s.row.status).label }}</el-tag></template></el-table-column><el-table-column label="提交时间" prop="createTime" width="165"/><el-table-column label="操作" width="90"><template slot-scope="s"><el-button type="text" @click="openFeedback(s.row)">查看处理</el-button></template></el-table-column></el-table>
         <pagination v-show="feedbackTotal>0" :total="feedbackTotal" :page.sync="feedbackQuery.pageNum" :limit.sync="feedbackQuery.pageSize" @pagination="loadFeedback"/>
       </el-tab-pane>
     </el-tabs>
@@ -40,8 +78,8 @@
             </el-radio-group>
           </el-form-item>
           <el-row :gutter="20">
-            <el-col :span="12"><el-form-item label="版本名称" prop="versionName"><el-input v-model.trim="versionForm.versionName" placeholder="例如 1.1.0"/></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="版本号" prop="versionCode"><el-input-number v-model="versionForm.versionCode" :min="1" :precision="0" controls-position="right" class="version-code-input"/></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="版本名称" prop="versionName"><el-input v-model.trim="versionForm.versionName" placeholder="例如 1.2.0"/><div class="version-field-tip">面向用户展示的版本名称，对应安装包 versionName。</div></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="版本号（versionCode）" prop="versionCode"><el-input-number v-model="versionForm.versionCode" :min="1" :precision="0" controls-position="right" class="version-code-input"/><div class="version-field-tip">必须与本次 APK 的 versionCode 一致，且大于用户当前安装包的版本号；例如当前为 101，新包填 102。此项不是 1.2 这样的版本名称。</div></el-form-item></el-col>
           </el-row>
         </section>
 
@@ -68,6 +106,7 @@
                 </el-tooltip>
               </div>
             </div>
+            <div class="version-field-tip">发布 Android 版本前，后台对象存储公开地址必须配置为 App 可访问的 HTTPS 域名；HTTP/localhost 地址会被拒绝。</div>
           </el-form-item>
           <el-form-item v-else label="App Store 地址" prop="storeUrl" :required="true" class="section-last-item">
             <el-input v-model.trim="versionForm.storeUrl" placeholder="https://apps.apple.com/..."/>
@@ -108,15 +147,41 @@
 
 <script>
 import { getAppConfig, saveAppConfig, listAppVersions, saveAppVersion, uploadAppPackage, listAppFeedback, getAppFeedback, handleAppFeedback } from '@/api/dist/appOperations'
+const createLegalEditorToolbar = () => [
+  ['bold', 'italic', 'underline', 'strike'],
+  ['blockquote', 'code-block'],
+  [{ list: 'ordered' }, { list: 'bullet' }],
+  [{ indent: '-1' }, { indent: '+1' }],
+  [{ color: [] }, { background: [] }],
+  [{ align: [] }],
+  ['clean'],
+  ['link', 'image']
+]
 export default {
   name: 'DistAppOperations',
-  data() { return { activeTab: 'config', config: {}, configSaving: false, configRules: { appName: [{ required: true, message: '请输入应用名称', trigger: 'blur' }] }, versionLoading: false, versions: [], versionTotal: 0, versionQuery: { pageNum: 1, pageSize: 20 }, versionStatuses: [{ label: '草稿', value: 'draft', type: 'info' }, { label: '已发布', value: 'published', type: 'success' }, { label: '已下架', value: 'offline', type: 'danger' }], versionOpen: false, versionSaving: false, packageUploading: false, versionForm: {}, versionRules: { platform: [{ required: true, message: '请选择平台', trigger: 'change' }], versionName: [{ required: true, message: '请输入版本名称', trigger: 'blur' }], versionCode: [{ required: true, message: '请输入版本号', trigger: 'change' }], status: [{ required: true, message: '请选择状态', trigger: 'change' }] }, feedbackLoading: false, feedback: [], feedbackTotal: 0, feedbackQuery: { pageNum: 1, pageSize: 20 }, feedbackStatuses: [{ label: '待处理', value: 'pending', type: 'warning' }, { label: '处理中', value: 'processing', type: 'primary' }, { label: '已解决', value: 'resolved', type: 'success' }, { label: '已关闭', value: 'closed', type: 'info' }], feedbackOpen: false, feedbackDetail: {}, handleForm: {}, feedbackSaving: false } },
+  data() { return { activeTab: 'config', legalEditorToolbar: createLegalEditorToolbar(), config: {}, configSaving: false, configRules: { appName: [{ required: true, message: '请输入应用名称', trigger: 'blur' }] }, versionLoading: false, versions: [], versionTotal: 0, versionQuery: { pageNum: 1, pageSize: 20 }, versionStatuses: [{ label: '草稿', value: 'draft', type: 'info' }, { label: '已发布', value: 'published', type: 'success' }, { label: '已下架', value: 'offline', type: 'danger' }], versionOpen: false, versionSaving: false, packageUploading: false, versionForm: {}, versionRules: { platform: [{ required: true, message: '请选择平台', trigger: 'change' }], versionName: [{ required: true, message: '请输入版本名称', trigger: 'blur' }], versionCode: [{ required: true, message: '请输入版本号', trigger: 'change' }], status: [{ required: true, message: '请选择状态', trigger: 'change' }] }, feedbackLoading: false, feedback: [], feedbackTotal: 0, feedbackQuery: { pageNum: 1, pageSize: 20 }, feedbackStatuses: [{ label: '待处理', value: 'pending', type: 'warning' }, { label: '处理中', value: 'processing', type: 'primary' }, { label: '已解决', value: 'resolved', type: 'success' }, { label: '已关闭', value: 'closed', type: 'info' }], feedbackOpen: false, feedbackDetail: {}, handleForm: {}, feedbackSaving: false } },
   created() { this.loadConfig() },
   methods: {
     loadTab() { if (this.activeTab === 'config') this.loadConfig(); else if (this.activeTab === 'versions') this.loadVersions(); else this.loadFeedback() },
-    loadConfig() { getAppConfig().then(r => { this.config = r.data || {} }) },
-    submitConfig() { this.$refs.configForm.validate(ok => { if (!ok) return; this.configSaving = true; saveAppConfig(this.config).then(() => this.$modal.msgSuccess('配置已保存')).finally(() => { this.configSaving = false }) }) },
+    loadConfig() { getAppConfig().then(r => { const data = r.data || {}; this.config = { ...data, userAgreementType: data.userAgreementType || 'url', privacyPolicyType: data.privacyPolicyType || 'url' } }) },
+    submitConfig() {
+      this.$refs.configForm.validate(ok => {
+        if (!ok) return
+        const entries = [
+          { type: this.config.userAgreementType, url: this.config.userAgreementUrl, label: '用户协议' },
+          { type: this.config.privacyPolicyType, url: this.config.privacyPolicyUrl, label: '隐私政策' }
+        ]
+        const invalidUrl = entries.find(item => item.type === 'url' && item.url && !/^https:\/\/.+/.test(item.url.trim()))
+        if (invalidUrl) return this.$modal.msgError(`${invalidUrl.label}链接必须使用 HTTPS`)
+        this.configSaving = true
+        saveAppConfig(this.config).then(r => {
+          if (r.data) this.config = { ...r.data }
+          this.$modal.msgSuccess('配置已保存')
+        }).finally(() => { this.configSaving = false })
+      })
+    },
     statusMeta(v) { return this.versionStatuses.find(i => i.value === v) || { label: v, type: 'info' } }, feedbackMeta(v) { return this.feedbackStatuses.find(i => i.value === v) || { label: v, type: 'info' } },
+    roleTypeLabel(v) { return ({ owner: '车主', salesman: '业务员', store: '门店人员', district_agent: '区县代理', city_agent: '市级代理', province_agent: '省级代理', admin: '管理员' })[v] || v || '-' },
     loadVersions() { this.versionLoading = true; listAppVersions(this.versionQuery).then(r => { const p = r.data || {}; this.versions = p.records || []; this.versionTotal = Number(p.total || 0) }).finally(() => { this.versionLoading = false }) },
     resetVersion() { this.versionForm = { platform: 'android', versionName: '', versionCode: 1, releaseNotes: '', packageObjectKey: '', packageSize: null, sha256: '', storeUrl: '', forceUpdate: false, status: 'draft' }; this.$refs.versionForm && this.$refs.versionForm.clearValidate() },
     openVersion(row) { this.resetVersion(); if (row) this.versionForm = { ...row }; this.versionOpen = true },
@@ -130,6 +195,13 @@ export default {
 </script>
 <style scoped>
 .config-form{max-width:760px;padding:24px 10px}
+.legal-config-item ::v-deep .el-form-item__content{line-height:normal}
+.legal-entry{padding:0 0 20px}
+.legal-entry + .legal-entry{padding-top:19px;border-top:1px solid #ebeef5}
+.legal-entry__head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+.legal-entry__title{color:#414957;font-size:14px;font-weight:600}
+.legal-entry__field-label{margin-bottom:7px;color:#687180;font-size:13px;line-height:20px}
+.legal-entry__hint{margin-top:7px;color:#9098a6;font-size:12px;line-height:18px}
 .images{display:flex;gap:12px;margin:18px 0}
 .images .el-image{width:110px;height:110px;border-radius:4px}
 .handle-form{margin-top:20px}
@@ -141,6 +213,7 @@ export default {
 .version-form ::v-deep .el-form-item__content{line-height:normal}
 .version-form ::v-deep .el-input__inner,.version-form ::v-deep .el-input-number{width:100%}
 .version-form ::v-deep .el-input-number .el-input__inner{text-align:left}
+.version-field-tip{margin-top:6px;color:#909399;font-size:12px;line-height:18px}
 .version-form ::v-deep .el-textarea__inner{min-height:88px;line-height:1.55}
 .version-form ::v-deep .el-input__count{line-height:20px}
 .platform-choice{display:flex}
@@ -156,6 +229,9 @@ export default {
 .force-update-title{color:#606266;font-size:14px;font-weight:500}
 .force-update-hint{color:#909399;font-size:12px;line-height:18px}
 .status-select{width:100%}
+@media screen and (max-width: 740px){
+  .legal-entry__head{align-items:flex-start;flex-direction:column;gap:10px}
+}
 </style>
 <style>
 .app-version-dialog{max-height:calc(100vh - 48px);margin:24px auto!important;display:flex;flex-direction:column}

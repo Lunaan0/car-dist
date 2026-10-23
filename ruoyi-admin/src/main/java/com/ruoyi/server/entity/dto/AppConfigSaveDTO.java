@@ -14,8 +14,16 @@ public class AppConfigSaveDTO {
     private String appDescription;
     @Size(max = 32, message = "客服电话不能超过32个字符")
     private String customerServicePhone;
+    @Size(max = 16, message = "用户协议类型不正确")
+    private String userAgreementType;
     @Size(max = 500, message = "用户协议链接不能超过500个字符")
     private String userAgreementUrl;
+    @Size(max = 100000, message = "用户协议正文不能超过100000个字符")
+    private String userAgreementContent;
+    @Size(max = 16, message = "隐私政策类型不正确")
+    private String privacyPolicyType;
     @Size(max = 500, message = "隐私政策链接不能超过500个字符")
     private String privacyPolicyUrl;
+    @Size(max = 100000, message = "隐私政策正文不能超过100000个字符")
+    private String privacyPolicyContent;
 }

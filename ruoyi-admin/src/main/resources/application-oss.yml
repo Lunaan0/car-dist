@@ -14,12 +14,13 @@ object-storage:
     auto-create-bucket: ${RUSTFS_AUTO_CREATE_BUCKET:true}
     public-bucket: ${RUSTFS_PUBLIC_BUCKET:ruoyi-files}
     private-bucket: ${RUSTFS_PRIVATE_BUCKET:ruoyi-private}
+    # App 更新包直链必须设置为 App 可访问的 HTTPS 域名；localhost/HTTP 仅适合本地开发。
     public-url-prefix: ${RUSTFS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${RUSTFS_PRESIGN_GET_EXPIRE_SECONDS:300}
     presign-put-expire-seconds: ${RUSTFS_PRESIGN_PUT_EXPIRE_SECONDS:600}
     max-file-size-bytes: ${RUSTFS_MAX_FILE_SIZE_BYTES:104857600}
-    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
-    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
+    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt,apk
+    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.android.package-archive
     direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf
   cos:
     enabled: true
@@ -35,12 +36,13 @@ object-storage:
     allow-shared-bucket: ${TENCENT_COS_ALLOW_SHARED_BUCKET:true}
     public-bucket: ${TENCENT_COS_PUBLIC_BUCKET:}
     private-bucket: ${TENCENT_COS_PRIVATE_BUCKET:${TENCENT_COS_PUBLIC_BUCKET:}}
+    # 若通过业务服务代理访问 COS，生产环境必须将此项设为业务服务的 HTTPS 公网地址。
     public-url-prefix: ${TENCENT_COS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${TENCENT_COS_PRESIGN_GET_EXPIRE_SECONDS:300}
     presign-put-expire-seconds: ${TENCENT_COS_PRESIGN_PUT_EXPIRE_SECONDS:600}
     max-file-size-bytes: ${TENCENT_COS_MAX_FILE_SIZE_BYTES:104857600}
-    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
-    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
+    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt,apk
+    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.android.package-archive
     direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf
   oss:
     enabled: ${ALIYUN_OSS_ENABLED:true}
@@ -57,10 +59,11 @@ object-storage:
     allow-shared-bucket: ${ALIYUN_OSS_ALLOW_SHARED_BUCKET:false}
     public-bucket: ${ALIYUN_OSS_PUBLIC_BUCKET:}
     private-bucket: ${ALIYUN_OSS_PRIVATE_BUCKET:}
+    # 若通过业务服务代理访问 OSS，生产环境必须将此项设为业务服务的 HTTPS 公网地址。
     public-url-prefix: ${ALIYUN_OSS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${ALIYUN_OSS_PRESIGN_GET_EXPIRE_SECONDS:300}
     presign-put-expire-seconds: ${ALIYUN_OSS_PRESIGN_PUT_EXPIRE_SECONDS:600}
     max-file-size-bytes: ${ALIYUN_OSS_MAX_FILE_SIZE_BYTES:104857600}
-    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
-    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
+    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt,apk
+    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.android.package-archive
     direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf

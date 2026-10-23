@@ -113,7 +113,7 @@
 
     <el-dialog :title="stationForm.id ? '编辑站点' : '新增站点'" :visible.sync="stationOpen" width="860px" append-to-body>
       <el-form ref="stationFormRef" :model="stationForm" :rules="stationRules" label-width="110px">
-        <el-row :gutter="16">
+        <el-row :gutter="16" class="station-basic-fields">
           <el-col :span="12">
             <el-form-item label="站点名称" prop="stationName">
               <el-input v-model="stationForm.stationName" maxlength="64" show-word-limit placeholder="请输入站点名称" />
@@ -133,24 +133,39 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="营业时间" prop="businessHours">
-              <el-input v-model="stationForm.businessHours" maxlength="32" show-word-limit placeholder="如 24小时营业 / 08:00-22:00" />
+              <div class="business-hours-editor">
+                <el-time-picker
+                  v-model="stationForm.businessHoursRange"
+                  is-range
+                  range-separator="至"
+                  start-placeholder="开始时间"
+                  end-placeholder="结束时间"
+                  format="HH:mm"
+                  value-format="HH:mm"
+                  :disabled="stationForm.is24Hours"
+                  @change="syncStationBusinessHours"
+                />
+                <el-checkbox v-model="stationForm.is24Hours" @change="syncStationBusinessHours">24小时营业</el-checkbox>
+                <span v-if="stationForm.businessHours && !stationForm.is24Hours && !stationForm.businessHoursRange" class="business-hours-legacy">
+                  当前保存值：{{ stationForm.businessHours }}
+                </span>
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="16">
-          <el-col :span="8">
-            <el-form-item label="省份" prop="province">
-              <el-input v-model="stationForm.province" maxlength="32" placeholder="请输入省份" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="城市" prop="city">
-              <el-input v-model="stationForm.city" maxlength="32" placeholder="请输入城市" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="区县" prop="district">
-              <el-input v-model="stationForm.district" maxlength="32" placeholder="请输入区县" />
+          <el-col :span="24">
+            <el-form-item label="所在地区" prop="regionPath">
+              <el-cascader
+                v-model="stationForm.regionPath"
+                :options="regionOptions"
+                :props="regionProps"
+                style="width: 100%"
+                clearable
+                filterable
+                placeholder="请依次选择省份、市、区县"
+                @change="handleStationRegionChange"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -159,21 +174,13 @@
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="经度" prop="longitude">
-              <el-input-number v-model="stationForm.longitude" :precision="6" :step="0.000001" controls-position="right" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="纬度" prop="latitude">
-              <el-input-number v-model="stationForm.latitude" :precision="6" :step="0.000001" controls-position="right" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
             <el-form-item label="评分">
               <el-input-number v-model="stationForm.rating" :min="0" :max="5" :precision="1" :step="0.1" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+        </el-row>
+        <el-row :gutter="16" class="billing-mode-row">
+          <el-col :span="24">
             <el-form-item label="电费计费方式" prop="electricityFeeBillingMode">
               <el-radio-group v-model="stationForm.electricityFeeBillingMode">
                 <el-radio :label="0">按度计费（元/度）</el-radio>
@@ -181,7 +188,7 @@
               </el-radio-group>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="24">
             <el-form-item label="服务费计费方式" prop="serviceFeeBillingMode">
               <el-radio-group v-model="stationForm.serviceFeeBillingMode">
                 <el-radio :label="0">按度计费（元/度）</el-radio>
@@ -189,6 +196,8 @@
               </el-radio-group>
             </el-form-item>
           </el-col>
+        </el-row>
+        <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item :label="`电费(元/${billingUnit(stationForm.electricityFeeBillingMode)})`" prop="electricityFee">
               <el-input-number v-model="stationForm.electricityFee" :min="0" :precision="2" controls-position="right" style="width: 100%" />
@@ -300,7 +309,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="OCPP设备标识" prop="ocppChargePointId">
-              <el-input v-model="pileForm.ocppChargePointId" maxlength="64" show-word-limit placeholder="如 CP-001 / A2" />
+              <el-input v-model="pileForm.ocppChargePointId" maxlength="64" show-word-limit placeholder="选填，如 CP-001 / A2" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -329,7 +338,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="24">
             <el-form-item label="额定功率(kW)" prop="powerKw">
               <el-input-number v-model="pileForm.powerKw" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
@@ -426,6 +435,7 @@ import {
   updatePileRealtime
 } from '@/api/dist/charging'
 import { lengthRule, requiredSelect, requiredString, amountRule } from '@/utils/dist-form-rules'
+import { regionData, codeToText } from 'element-china-area-data'
 
 export default {
   name: 'DistChargingAdmin',
@@ -456,6 +466,8 @@ export default {
         status: undefined
       },
       stationForm: this.getStationForm(),
+      regionOptions: regionData,
+      regionProps: { value: 'value', label: 'label', children: 'children', emitPath: true },
       pileForm: this.getPileForm(),
       operatorOptions: [
         { label: '自营', value: 0 },
@@ -492,8 +504,8 @@ export default {
       // 充电站表单校验：
       // - stationName/stationCode：必填 + 长度 64
       // - operatorType：必选
-      // - province/city/district/address：地理定位必填
-      // - longitude/latitude：地图标注必填
+      // - province/city/district 通过行政区级联选择，详细地址由运营人员填写
+      // - 经纬度由地图定位等可信来源提供，不要求运营人员手工填写
       // - businessHours：营业时段必填
       // - electricityFee/serviceFee/parkingFee：收费标准必填（停车费允许 0）
       // - status：启用/停用必选
@@ -508,12 +520,13 @@ export default {
         ],
         operatorType: requiredSelect('运营类型'),
         businessHours: requiredString('营业时间', 32),
-        province: requiredString('省份', 32),
-        city: requiredString('城市', 32),
-        district: requiredString('区县', 32),
+        regionPath: [{
+          validator: (rule, value, callback) => Array.isArray(value) && value.length === 3
+            ? callback()
+            : callback(new Error('请选择省、市、区县')),
+          trigger: 'change'
+        }],
         address: requiredString('详细地址', 200),
-        longitude: amountRule('经度', { min: -180, max: 180, allowNegative: true }),
-        latitude: amountRule('纬度', { min: -90, max: 90, allowNegative: true }),
         electricityFee: amountRule('电费', { min: 0.01, allowZero: false }),
         serviceFee: amountRule('服务费', { min: 0.01, allowZero: false }),
         parkingFee: amountRule('停车费', { min: 0, allowZero: true }),
@@ -530,8 +543,7 @@ export default {
           ...lengthRule('桩编号', 32)
         ],
         ocppChargePointId: [
-          { required: true, message: '请输入OCPP设备标识', trigger: 'blur' },
-          { pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, message: '仅支持字母、数字、点、下划线、连字符和冒号', trigger: 'blur' }
+          { pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, message: '填写时仅支持字母、数字、点、下划线、连字符和冒号', trigger: 'blur' }
         ],
         pileName: requiredString('桩名称', 32),
         chargeType: requiredSelect('充电类型'),
@@ -584,10 +596,13 @@ export default {
         province: '',
         city: '',
         district: '',
+        regionPath: [],
         address: '',
         longitude: undefined,
         latitude: undefined,
         businessHours: '',
+        businessHoursRange: null,
+        is24Hours: false,
         imageUrl: '',
         rating: 4.5,
         electricityFeeBillingMode: 0,
@@ -668,10 +683,51 @@ export default {
     handleEditStation(row) {
       getChargingStation(row.id).then(response => {
         this.stationForm = Object.assign(this.getStationForm(), response.data || {})
+        this.initializeStationBusinessHours()
+        this.stationForm.regionPath = this.findStationRegionPath(this.stationForm.province, this.stationForm.city, this.stationForm.district)
         this.stationTagValues = this.parseStationTags(this.stationForm.tags)
         this.stationTagInput = ''
         this.stationOpen = true
       })
+    },
+    initializeStationBusinessHours() {
+      const value = String(this.stationForm.businessHours || '').trim()
+      if (value === '24小时营业') {
+        this.stationForm.is24Hours = true
+        this.stationForm.businessHoursRange = null
+        return
+      }
+      const match = value.match(/^(\d{1,2}:\d{2})\s*[-至~]\s*(\d{1,2}:\d{2})$/)
+      if (match) {
+        const normalize = time => time.length === 4 ? `0${time}` : time
+        this.stationForm.businessHoursRange = [normalize(match[1]), normalize(match[2])]
+      }
+    },
+    syncStationBusinessHours() {
+      if (this.stationForm.is24Hours) {
+        this.stationForm.businessHours = '24小时营业'
+        this.stationForm.businessHoursRange = null
+        return
+      }
+      const range = this.stationForm.businessHoursRange
+      this.stationForm.businessHours = Array.isArray(range) && range.length === 2
+        ? `${range[0]}-${range[1]}`
+        : ''
+    },
+    handleStationRegionChange(value) {
+      const region = Array.isArray(value) ? value : []
+      this.stationForm.province = codeToText[region[0]] || ''
+      const cityName = codeToText[region[1]] || ''
+      this.stationForm.city = cityName === '市辖区' ? this.stationForm.province : cityName
+      this.stationForm.district = codeToText[region[2]] || ''
+      this.$nextTick(() => this.$refs.stationFormRef && this.$refs.stationFormRef.validateField('regionPath'))
+    },
+    findStationRegionPath(province, city, district) {
+      if (!province || !city || !district) return []
+      const provinceNode = this.regionOptions.find(item => item.label === province)
+      const cityNode = provinceNode && (provinceNode.children || []).find(item => item.label === city || (city === province && item.label === '市辖区'))
+      const districtNode = cityNode && (cityNode.children || []).find(item => item.label === district)
+      return districtNode ? [provinceNode.value, cityNode.value, districtNode.value] : []
     },
     submitStation() {
       this.$refs.stationFormRef.validate(valid => {
@@ -967,6 +1023,39 @@ export default {
   box-shadow: 0 8px 24px rgba(31, 45, 61, 0.05);
 }
 
+/* 基础信息使用稳定的两列网格，校验错误提示变成多行时也不会挤乱后续字段。 */
+.station-basic-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.station-basic-fields > .el-col {
+  float: none;
+  width: auto;
+  max-width: none;
+}
+
+.station-basic-fields > .el-col:nth-child(1) { grid-column: 1; grid-row: 1; }
+.station-basic-fields > .el-col:nth-child(2) { grid-column: 2; grid-row: 1; }
+.station-basic-fields > .el-col:nth-child(3) { grid-column: 1; grid-row: 2; }
+.station-basic-fields > .el-col:nth-child(4) { grid-column: 2; grid-row: 2; }
+
+.business-hours-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.business-hours-editor ::v-deep .el-date-editor--timerange {
+  width: 300px;
+}
+
+.business-hours-legacy {
+  color: #909399;
+  font-size: 12px;
+}
+
 .thumb {
   width: 64px;
   height: 64px;
@@ -1053,6 +1142,15 @@ export default {
 @media (max-width: 768px) {
   .summary-grid {
     grid-template-columns: 1fr;
+  }
+
+  .station-basic-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .station-basic-fields > .el-col:nth-child(n) {
+    grid-column: 1;
+    grid-row: auto;
   }
 }
 </style>

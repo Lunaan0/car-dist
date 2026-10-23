@@ -18,8 +18,7 @@ public class ChargingPileAdminSaveDTO {
     @NotBlank(message = "充电桩编号不能为空")
     private String pileNo;
 
-    @NotBlank(message = "OCPP设备标识不能为空")
-    @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+    @Pattern(regexp = "^(?:[A-Za-z0-9][A-Za-z0-9._:-]{0,63})?$",
         message = "OCPP设备标识只能包含字母、数字、点、下划线、连字符和冒号，且长度不超过64")
     private String ocppChargePointId;
 

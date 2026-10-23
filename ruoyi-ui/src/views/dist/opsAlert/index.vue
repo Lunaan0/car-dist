@@ -102,7 +102,7 @@
       <el-table v-loading="warningLoading" :data="warningList">
         <el-table-column label="类型" width="140" align="center">
           <template slot-scope="scope">
-            <el-tag size="small" effect="plain">{{ formatWarningType(scope.row.warningType) }}</el-tag>
+            <el-tag size="small" effect="plain">{{ formatWarningType(scope.row.warningType, scope.row.warningName) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="优先级" width="100" align="center">
@@ -364,9 +364,10 @@ export default {
         this.warningLoading = false
       })
     },
-    formatWarningType(type) {
+    formatWarningType(type, warningName) {
       const item = this.warningTypeOptions.find(option => option.value === type)
-      return item ? item.label : '-'
+      // 后端可能新增不在前端固定选项中的预警类型；优先使用记录自带名称，避免扩展类型显示为“-”。
+      return (warningName && warningName.trim()) || (item && item.label) || type || '-'
     },
     formatDateTime(value, pattern) {
       if (!value) {

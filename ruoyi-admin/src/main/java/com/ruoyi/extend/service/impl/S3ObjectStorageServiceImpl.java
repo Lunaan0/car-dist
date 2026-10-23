@@ -87,6 +87,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final String CONTENT_TYPE_PPTX =
             "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    private static final String CONTENT_TYPE_ANDROID_PACKAGE = "application/vnd.android.package-archive";
 
     private static final Map<String, Set<String>> EXTENSION_CONTENT_TYPES = buildExtensionContentTypes();
 
@@ -657,6 +658,9 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 return fixedHeaderContentType;
             }
             if (isZipHeader(header)) {
+                if ("apk".equals(extension) && isAndroidPackage(file)) {
+                    return CONTENT_TYPE_ANDROID_PACKAGE;
+                }
                 return detectOoxmlContentType(file);
             }
             if (isOle2Header(header)) {
@@ -786,6 +790,20 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
             return normalizedFolder + "/" + fileId;
         }
         return normalizedFolder + "/" + LocalDate.now().format(DATE_FORMATTER) + "/" + fileId;
+    }
+
+    /** APK 使用 ZIP 容器；检查 AndroidManifest.xml，避免把任意 ZIP 文件当作安装包接收。 */
+    private boolean isAndroidPackage(MultipartFile file) throws IOException {
+        try (ZipInputStream zipInputStream = new ZipInputStream(file.getInputStream())) {
+            ZipEntry entry;
+            int checkedEntries = 0;
+            while ((entry = zipInputStream.getNextEntry()) != null && checkedEntries++ < 10000) {
+                if ("AndroidManifest.xml".equals(entry.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private String normalizeFolder(String folder) {
@@ -991,6 +1009,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         mappings.put("docx", Set.of(CONTENT_TYPE_DOCX));
         mappings.put("xlsx", Set.of(CONTENT_TYPE_XLSX));
         mappings.put("pptx", Set.of(CONTENT_TYPE_PPTX));
+        mappings.put("apk", Set.of(CONTENT_TYPE_ANDROID_PACKAGE));
         return Map.copyOf(mappings);
     }
 

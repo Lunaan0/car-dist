@@ -13,6 +13,15 @@
       v-if="this.type == 'url'"
     >
     </el-upload>
+    <div v-if="showFormatSelectors" class="editor-format-selectors" @mousedown.capture="captureSelection">
+      <el-select v-model="selectedSize" size="mini" class="editor-format-selector" @change="applySelectionFormat('size', $event)">
+        <el-option v-for="size in editorSizes" :key="size" :label="size" :value="size" />
+      </el-select>
+      <el-select v-model="selectedInlineTitle" size="mini" class="editor-format-selector" @change="applySelectionFormat('inlineTitle', $event)">
+        <el-option label="正文" value="plain" />
+        <el-option v-for="level in 6" :key="level" :label="`标题${level}`" :value="`title${level}`" />
+      </el-select>
+    </div>
     <div class="editor" ref="editor" :style="styles"></div>
   </div>
 </template>
@@ -24,6 +33,12 @@ import "quill/dist/quill.core.css"
 import "quill/dist/quill.snow.css"
 import "quill/dist/quill.bubble.css"
 import { getToken } from "@/utils/auth"
+
+const SizeStyle = Quill.import("attributors/style/size")
+SizeStyle.whitelist = ["10px", "14px", "16px", "18px", "20px", "24px", "28px", "32px"]
+Quill.register(SizeStyle, true)
+const TITLE_SIZE_BY_STYLE = { title1: "32px", title2: "28px", title3: "24px", title4: "20px", title5: "18px", title6: "16px" }
+const TITLE_STYLE_BY_SIZE = { "32px": "title1", "28px": "title2", "24px": "title3", "20px": "title4", "18px": "title5", "16px": "title6" }
 
 export default {
   name: "Editor",
@@ -57,6 +72,27 @@ export default {
     type: {
       type: String,
       default: "url",
+    },
+    /* 可按业务传入工具栏配置；未传时保持项目原有工具栏。 */
+    toolbar: {
+      type: Array,
+      default: () => [
+        ["bold", "italic", "underline", "strike"],
+        ["blockquote", "code-block"],
+        [{ list: "ordered" }, { list: "bullet" }],
+        [{ indent: "-1" }, { indent: "+1" }],
+        [{ size: ["small", false, "large", "huge"] }],
+        [{ header: [1, 2, 3, 4, 5, 6, false] }],
+        [{ color: [] }, { background: [] }],
+        [{ align: [] }],
+        ["clean"],
+        ["link", "image", "video"]
+      ]
+    },
+    /* 法律正文使用 Element UI 选择器，以免 Quill 原生标题和字号浮层拦截选区操作。 */
+    showFormatSelectors: {
+      type: Boolean,
+      default: false
     }
   },
   data() {
@@ -67,24 +103,17 @@ export default {
       },
       Quill: null,
       currentValue: "",
+      lastSelection: null,
+      editorSizes: ["10px", "14px", "16px", "18px", "20px", "24px", "28px", "32px"],
+      selectedSize: "14px",
+      selectedInlineTitle: "plain",
       options: {
         theme: "snow",
         bounds: document.body,
         debug: "warn",
         modules: {
           // 工具栏配置
-          toolbar: [
-            ["bold", "italic", "underline", "strike"],       // 加粗 斜体 下划线 删除线
-            ["blockquote", "code-block"],                    // 引用  代码块
-            [{ list: "ordered" }, { list: "bullet" }],       // 有序、无序列表
-            [{ indent: "-1" }, { indent: "+1" }],            // 缩进
-            [{ size: ["small", false, "large", "huge"] }],   // 字体大小
-            [{ header: [1, 2, 3, 4, 5, 6, false] }],         // 标题
-            [{ color: [] }, { background: [] }],             // 字体颜色、字体背景颜色
-            [{ align: [] }],                                 // 对齐方式
-            ["clean"],                                       // 清除文本格式
-            ["link", "image", "video"]                       // 链接、图片、视频
-          ],
+          toolbar: this.toolbar,
         },
         placeholder: "请输入内容",
         readOnly: this.readOnly,
@@ -123,9 +152,47 @@ export default {
     this.Quill = null
   },
   methods: {
+    captureSelection() {
+      const range = this.Quill && this.Quill.getSelection()
+      if (range) this.lastSelection = { index: range.index, length: range.length }
+    },
+    restoreSelection(event) {
+      const control = event.target && event.target.closest && event.target.closest("button, select")
+      if (!control || (event.type === "click" && control.tagName === "SELECT") || !this.lastSelection || !this.Quill) return
+      this.Quill.setSelection(this.lastSelection.index, this.lastSelection.length, "silent")
+    },
+    applySelectionFormat(name, value) {
+      const range = this.lastSelection || (this.Quill && this.Quill.getSelection())
+      if (!range || !this.Quill) return
+      if (name === "inlineTitle") {
+        if (range.length === 0) {
+          this.$message.warning("请先选中要设置标题样式的文字")
+          return
+        }
+        const size = TITLE_SIZE_BY_STYLE[value] || "14px"
+        this.Quill.formatText(range.index, range.length, { size, bold: value !== "plain" }, Quill.sources.USER)
+        this.selectedInlineTitle = value
+      } else if (range.length > 0) {
+        this.Quill.formatText(range.index, range.length, name, value, Quill.sources.USER)
+        this.selectedSize = value
+      } else {
+        this.Quill.setSelection(range.index, range.length, Quill.sources.SILENT)
+        this.Quill.format(name, value, Quill.sources.USER)
+        this.selectedSize = value
+      }
+      this.Quill.setSelection(range.index, range.length, Quill.sources.SILENT)
+    },
+    normalizeEditorSize(size) { return ({ small: "10px", large: "18px", huge: "32px" })[size] || size || "14px" },
     init() {
       const editor = this.$refs.editor
       this.Quill = new Quill(editor, this.options)
+      const toolbarModule = this.Quill.getModule("toolbar")
+      if (toolbarModule && toolbarModule.container) {
+        // 原生下拉框会先取得焦点，浏览器可能因此清除正文选区；先保存选区，再在格式应用前恢复。
+        toolbarModule.container.addEventListener("mousedown", this.captureSelection, true)
+        toolbarModule.container.addEventListener("click", this.restoreSelection, true)
+        toolbarModule.container.addEventListener("change", this.restoreSelection, true)
+      }
       // 如果设置了上传地址则自定义图片上传事件
       if (this.type == 'url') {
         let toolbar = this.Quill.getModule("toolbar")
@@ -151,6 +218,12 @@ export default {
         this.$emit("on-text-change", delta, oldDelta, source)
       })
       this.Quill.on("selection-change", (range, oldRange, source) => {
+        if (range) {
+          this.lastSelection = { index: range.index, length: range.length }
+          const formats = this.Quill.getFormat(range)
+          this.selectedSize = this.normalizeEditorSize(formats.size)
+          this.selectedInlineTitle = formats.bold && TITLE_STYLE_BY_SIZE[this.selectedSize] ? TITLE_STYLE_BY_SIZE[this.selectedSize] : "plain"
+        }
         this.$emit("on-selection-change", range, oldRange, source)
       })
       this.Quill.on("editor-change", (eventName, ...args) => {
@@ -227,6 +300,31 @@ export default {
   white-space: pre-wrap !important;
   line-height: normal !important;
 }
+.editor-format-selectors {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 42px;
+  padding: 4px 8px;
+  border: 1px solid #ccc;
+  border-bottom: 0;
+  background: #fff;
+}
+.editor-format-selector { width: 92px; }
+.editor-format-selector ::v-deep .el-input__inner {
+  padding-right: 24px;
+  padding-left: 8px;
+  border-color: transparent;
+  text-align: center;
+}
+.editor-format-selector ::v-deep .el-input__inner:hover,
+.editor-format-selector ::v-deep .el-input.is-focus .el-input__inner { border-color: #c0c4cc; }
+.editor { position: relative; overflow: visible; }
+.editor .ql-editor { font-size: 14px; }
+.ql-toolbar.ql-snow { position: relative; z-index: 20; overflow: visible; }
+.ql-toolbar.ql-snow .ql-picker.ql-expanded { z-index: 21; }
+.ql-toolbar.ql-snow .ql-picker-options { z-index: 22; }
 .quill-img {
   display: none;
 }

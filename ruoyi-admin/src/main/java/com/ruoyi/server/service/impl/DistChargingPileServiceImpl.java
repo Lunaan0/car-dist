@@ -57,6 +57,10 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
     private DistChargingPile toEntity(ChargingPileAdminSaveDTO saveDTO) {
         DistChargingPile pile = new DistChargingPile();
         BeanUtils.copyProperties(saveDTO, pile);
+        if (pile.getOcppChargePointId() != null && pile.getOcppChargePointId().trim().isEmpty()) {
+            // 未配置 OCPP 设备标识时统一存 NULL；唯一索引允许多条 NULL，避免空字符串只能保存一次。
+            pile.setOcppChargePointId(null);
+        }
         pile.setChargeType(resolveEnum(ChargeType.class, saveDTO.getChargeType(), "充电类型不合法"));
         pile.setCurrentType(resolveEnum(CurrentType.class, saveDTO.getCurrentType(), "电流类型不合法"));
         pile.setInterfaceType(resolveEnum(ChargingInterfaceType.class, saveDTO.getInterfaceType(), "接口标准不合法"));
@@ -203,7 +207,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         if (pile.getPileNo() == null || pile.getPileNo().trim().isEmpty()) {
             throw new ServiceException("充电桩编号不能为空");
         }
-        if (!OcppChargePointId.isValid(pile.getOcppChargePointId())) {
+        if (pile.getOcppChargePointId() != null && !OcppChargePointId.isValid(pile.getOcppChargePointId())) {
             throw new ServiceException("OCPP设备标识格式不正确");
         }
         if (pile.getChargeType() == null) {
@@ -223,11 +227,13 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         if (pileNoExists) {
             throw new ServiceException("同一站点下充电桩编号已存在");
         }
-        boolean ocppChargePointIdExists = count(new LambdaQueryWrapper<DistChargingPile>()
-            .eq(DistChargingPile::getOcppChargePointId, pile.getOcppChargePointId())
-            .ne(DistChargingPile::getId, currentId)) > 0;
-        if (ocppChargePointIdExists) {
-            throw new ServiceException("OCPP设备标识已被其他充电桩使用");
+        if (pile.getOcppChargePointId() != null) {
+            boolean ocppChargePointIdExists = count(new LambdaQueryWrapper<DistChargingPile>()
+                .eq(DistChargingPile::getOcppChargePointId, pile.getOcppChargePointId())
+                .ne(DistChargingPile::getId, currentId)) > 0;
+            if (ocppChargePointIdExists) {
+                throw new ServiceException("OCPP设备标识已被其他充电桩使用");
+            }
         }
     }
 
