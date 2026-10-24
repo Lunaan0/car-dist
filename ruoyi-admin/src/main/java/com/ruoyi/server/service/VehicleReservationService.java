@@ -22,4 +22,7 @@ public interface VehicleReservationService {
 
     /** 返回订单当前车辆库存状态，订单未绑定车辆时返回 null。 */
     String getOrderVehicleStatus(Long orderId);
+
+    /** 只统计预占超过指定小时数的实车，不自动释放库存。 */
+    long countLongReservedVehicles(int thresholdHours);
 }

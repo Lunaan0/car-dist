@@ -172,6 +172,16 @@ public class VehicleReservationServiceImpl implements VehicleReservationService 
             ? null : vehicle.getInventoryStatus().getCode();
     }
 
+    @Override
+    public long countLongReservedVehicles(int thresholdHours) {
+        // 只统计仍处于预占状态且有预占时间的车辆；监控查询不参与库存状态变更。
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(thresholdHours);
+        return vehicleMapper.selectCount(new LambdaQueryWrapper<CarVehicle>()
+            .eq(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.RESERVED)
+            .isNotNull(CarVehicle::getReservedTime)
+            .le(CarVehicle::getReservedTime, cutoff));
+    }
+
     private CarOrder requireOrder(Long orderId) {
         CarOrder order = orderMapper.selectByIdForUpdate(orderId);
         if (order == null) throw new ServiceException("购车订单不存在");
