@@ -1,0 +1,105 @@
+services:
+  mysql:
+    image: docker.1ms.run/mysql:8.0.27
+    container_name: ruoyi-mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: Dev@2026#Local
+      MYSQL_DATABASE: car_dist
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    volumes:
+      - ./sql:/docker-entrypoint-initdb.d
+      - mysql-data:/var/lib/mysql
+
+  redis:
+    image: docker.1ms.run/redis/redis-stack-server:latest
+    container_name: ruoyi-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command:
+      - redis-stack-server
+      - --requirepass
+      - Dev@2026#Local
+      - --appendonly
+      - "yes"
+    volumes:
+      - redis-data:/var/lib/redis-stack
+
+  rabbitmq:
+    image: docker.1ms.run/rabbitmq:4.1.8-management
+    container_name: ruoyi-rabbitmq
+    hostname: ruoyi-rabbitmq
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      RABBITMQ_DEFAULT_USER: rabbitmq
+      RABBITMQ_DEFAULT_PASS: rabbitmq123
+      RABBITMQ_DEFAULT_VHOST: /car-dist
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # RustFS 使用 UID/GID 10001:10001 运行，
+  # 初始化容器用于修正 Docker 数据卷权限。
+  rustfs-perms:
+    image: docker.1ms.run/alpine:latest
+    container_name: ruoyi-rustfs-perms
+    restart: "no"
+    volumes:
+      - rustfs-data:/data
+      - rustfs-logs:/logs
+    command:
+      - sh
+      - -c
+      - chown -R 10001:10001 /data /logs
+
+  rustfs:
+    image: docker.1ms.run/rustfs/rustfs:latest
+    container_name: ruoyi-rustfs
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      rustfs-perms:
+        condition: service_completed_successfully
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # 管理控制台
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_OBS_LOG_DIRECTORY: /logs
+      RUSTFS_OBS_LOGGER_LEVEL: info
+    volumes:
+      - rustfs-data:/data
+      - rustfs-logs:/logs
+
+volumes:
+  mysql-data:
+  redis-data:
+  rustfs-data:
+  rustfs-logs:
+  rabbitmq-data:
+

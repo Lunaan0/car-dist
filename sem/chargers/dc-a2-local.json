@@ -1,0 +1,47 @@
+{
+  "name": "Project A2 DC 60kW Simulator",
+  "identity": {
+    "vendor": "Xingu",
+    "model": "DC-60K",
+    "serialNumber": "A2",
+    "firmwareVersion": "1.0.0"
+  },
+  "connection": {
+    "environments": {
+      "local": "ws://127.0.0.1:8080/ocpp"
+    },
+    "defaultEnvironment": "local",
+    "chargerId": "A2",
+    "protocol": "1.6",
+    "username": "A2",
+    "password": "test123"
+  },
+  "capabilities": {
+    "maxPower": 60000,
+    "phases": 3,
+    "voltage": 500,
+    "maxCurrent": 120,
+    "features": ["RemoteTrigger", "FirmwareManagement", "SmartCharging"]
+  },
+  "connectors": [
+    {
+      "connectorId": 1,
+      "type": "CCS2",
+      "format": "Cable",
+      "powerType": "DC",
+      "maxPower": 60000,
+      "maxVoltage": 500,
+      "maxAmperage": 120
+    }
+  ],
+  "meterValueConfig": {
+    "sampleInterval": 60,
+    "measurands": [
+      "Energy.Active.Import.Register",
+      "Power.Active.Import",
+      "Current.Import",
+      "Voltage",
+      "SoC"
+    ]
+  }
+}

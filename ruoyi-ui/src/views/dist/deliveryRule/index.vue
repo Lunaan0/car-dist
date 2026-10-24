@@ -50,26 +50,30 @@
             <span class="form-suffix">元</span>
           </el-form-item>
           <div class="switch-stack">
-            <div class="switch-item">
+            <div class="switch-item switch-item--master">
               <div>
-                <strong>车辆交付服务费独立结算总开关</strong>
-                <p>开启后才会命中门店 / 正式员工无层级分佣规则。</p>
+                <strong>启用车辆交付服务费独立结算</strong>
+                <p>开启后，符合条件的服务费按下方对象规则结算，不再走常规层级分佣。</p>
               </div>
               <el-switch v-model="form.deliveryFeeIndependentEnabled" />
             </div>
-            <div class="switch-item">
+            <div v-if="!form.deliveryFeeIndependentEnabled" class="switch-dependency-hint">
+              <i class="el-icon-info" />
+              <span><strong>先开启上方总开关</strong>，门店和正式员工的独立结算规则才会生效。</span>
+            </div>
+            <div class="switch-item switch-item--dependent" :class="{ 'switch-item--disabled': !form.deliveryFeeIndependentEnabled }">
               <div>
                 <strong>门店独立结算</strong>
                 <p>门店命中交付服务费规则时独立结算，不再被上级截留分润。</p>
               </div>
-              <el-switch v-model="form.storeIndependentEnabled" />
+              <el-switch v-model="form.storeIndependentEnabled" :disabled="!form.deliveryFeeIndependentEnabled" />
             </div>
-            <div class="switch-item">
+            <div class="switch-item switch-item--dependent" :class="{ 'switch-item--disabled': !form.deliveryFeeIndependentEnabled }">
               <div>
                 <strong>门店正式员工独立结算</strong>
                 <p>后台手动打标为正式员工后，交付服务费直接归属员工本人。</p>
               </div>
-              <el-switch v-model="form.storeEmployeeIndependentEnabled" />
+              <el-switch v-model="form.storeEmployeeIndependentEnabled" :disabled="!form.deliveryFeeIndependentEnabled" />
             </div>
           </div>
         </el-card>
@@ -592,6 +596,51 @@ export default {
   padding: 14px 16px;
   border-radius: 14px;
   background: #f7f9fc;
+}
+
+.switch-item--master {
+  padding: 16px;
+  border: 1px solid #e1e8f0;
+  background: #f4f8fd;
+}
+
+.switch-item--master strong {
+  font-size: 14px;
+}
+
+.switch-item--dependent {
+  padding-left: 18px;
+  border: 1px solid #edf0f4;
+  background: #fff;
+}
+
+.switch-item--disabled {
+  background: #f8f9fb;
+}
+
+.switch-item--disabled strong,
+.switch-item--disabled p {
+  color: #a0a7b1;
+}
+
+.switch-dependency-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -2px 2px 0;
+  color: #7b8592;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.switch-dependency-hint i {
+  color: #8c99a8;
+  font-size: 14px;
+}
+
+.switch-dependency-hint strong {
+  color: #606b79;
+  font-weight: 600;
 }
 
 .switch-item strong {
