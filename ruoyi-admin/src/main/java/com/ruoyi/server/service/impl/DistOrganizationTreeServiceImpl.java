@@ -287,7 +287,7 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
             || !hasText(store.getDistrictName())) {
             return;
         }
-        Map<DistUserLevel, DistUser> regionalAncestors = findRegionalAncestors(storeUser, store, userMap);
+        Map<DistUserLevel, DistUser> regionalAncestors = findRegionalAncestors(storeUser, userMap);
         // 存量门店可能尚未执行组织刷新，parent_id 为空时不能继续把它作为根节点展示。
         // 树侧仅使用门店档案区域寻找唯一真实代理作为展示兜底；数据库正式关系仍由刷新服务落库。
         DistUser district = regionalAncestors.getOrDefault(DistUserLevel.DISTRICT_AGENT,
@@ -364,7 +364,7 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
             || normalize(store.getDistrictName()).equals(normalize(user.getDistrictName()));
     }
 
-    private Map<DistUserLevel, DistUser> findRegionalAncestors(DistUser storeUser, DistStore store,
+    private Map<DistUserLevel, DistUser> findRegionalAncestors(DistUser storeUser,
                                                                 Map<Long, DistUser> userMap) {
         Map<DistUserLevel, DistUser> result = new HashMap<>();
         Long currentId = storeUser.getParentId();
@@ -378,8 +378,7 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
                 || current.getLevel() == DistUserLevel.CITY_AGENT
                 || current.getLevel() == DistUserLevel.PROVINCE_AGENT)
                 && !Boolean.TRUE.equals(current.getStatus())
-                && "active".equalsIgnoreCase(current.getJobStatus())
-                && sameRegion(store, current, current.getLevel())) {
+                && "active".equalsIgnoreCase(current.getJobStatus())) {
                 result.putIfAbsent(current.getLevel(), current);
             }
             currentId = current.getParentId();

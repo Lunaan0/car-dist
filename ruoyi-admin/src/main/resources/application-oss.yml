@@ -2,7 +2,7 @@ object-storage:
   # sys_config.object.storage.provider is the runtime switch. The default is used only
   # before that parameter is initialized; credentials stay in the deployment environment.
   # This provider switch is independent from the electronic-sign configuration in application.yml.
-  default-provider: ${OBJECT_STORAGE_DEFAULT_PROVIDER:rustfs}
+  default-provider: ${OBJECT_STORAGE_DEFAULT_PROVIDER:oss}
   rustfs:
     enabled: true
     endpoint: ${RUSTFS_ENDPOINT:http://localhost:9000}
@@ -47,18 +47,18 @@ object-storage:
   oss:
     enabled: ${ALIYUN_OSS_ENABLED:true}
     # 使用与 bucket 所在地域匹配的 S3 兼容地址，例如 https://s3.oss-cn-hangzhou.aliyuncs.com。
-    endpoint: ${ALIYUN_OSS_ENDPOINT:}
+    endpoint: ${ALIYUN_OSS_ENDPOINT:https://s3.oss-cn-beijing.aliyuncs.com}
     access-key: ${ALIYUN_OSS_ACCESS_KEY_ID:}
     secret-key: ${ALIYUN_OSS_ACCESS_KEY_SECRET:}
-    region: ${ALIYUN_OSS_REGION:}
+    region: ${ALIYUN_OSS_REGION:oss-cn-beijing}
     # OSS S3 API 仅支持虚拟主机式寻址，并且不接受 AWS chunked 上传编码。
     path-style-access-enabled: false
     chunked-encoding-enabled: false
     # 云端 bucket 由运维预先创建，避免应用账号获得额外建桶权限。
     auto-create-bucket: ${ALIYUN_OSS_AUTO_CREATE_BUCKET:false}
     allow-shared-bucket: ${ALIYUN_OSS_ALLOW_SHARED_BUCKET:false}
-    public-bucket: ${ALIYUN_OSS_PUBLIC_BUCKET:}
-    private-bucket: ${ALIYUN_OSS_PRIVATE_BUCKET:}
+    public-bucket: ${ALIYUN_OSS_PUBLIC_BUCKET:car-dist-app}
+    private-bucket: ${ALIYUN_OSS_PRIVATE_BUCKET:car-dist-app-private}
     # 若通过业务服务代理访问 OSS，生产环境必须将此项设为业务服务的 HTTPS 公网地址。
     public-url-prefix: ${ALIYUN_OSS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${ALIYUN_OSS_PRESIGN_GET_EXPIRE_SECONDS:300}

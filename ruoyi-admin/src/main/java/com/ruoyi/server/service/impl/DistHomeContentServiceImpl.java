@@ -10,6 +10,7 @@ import com.ruoyi.server.entity.vo.DistHomeContentVO;
 import com.ruoyi.server.enums.HomeContentType;
 import com.ruoyi.server.mapper.DistHomeContentMapper;
 import com.ruoyi.server.service.IDistHomeContentService;
+import com.ruoyi.server.service.HomeFixedImageService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
@@ -32,6 +33,7 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
     private static final String HOME_CONTENT_MEDIA_FOLDER = "home-content/media/";
 
     private final ObjectStorageService objectStorageService;
+    private final HomeFixedImageService fixedImageService;
 
     @Override
     public IPage<DistHomeContentVO> listPage(Integer pageNum, Integer pageSize, String title, String contentType, String status) {
@@ -192,7 +194,7 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
     }
 
     private boolean isObjectKeyInUse(String objectKey) {
-        return exists(new LambdaQueryWrapper<DistHomeContent>()
+        return fixedImageService.listKeys().containsValue(objectKey) || exists(new LambdaQueryWrapper<DistHomeContent>()
             .eq(DistHomeContent::getCoverObjectKey, objectKey)
             .or()
             .eq(DistHomeContent::getContentObjectKey, objectKey));

@@ -14,7 +14,7 @@
 </template>
 
 <script>
-import logoImg from '@/assets/logo/logo.png'
+import logoImg from '@/assets/logo/fangyiche.jpg'
 import variables from '@/assets/styles/variables.scss'
 
 export default {
@@ -70,6 +70,7 @@ export default {
     & .sidebar-logo {
       width: 32px;
       height: 32px;
+      border-radius: 6px;
       vertical-align: middle;
       margin-right: 12px;
     }

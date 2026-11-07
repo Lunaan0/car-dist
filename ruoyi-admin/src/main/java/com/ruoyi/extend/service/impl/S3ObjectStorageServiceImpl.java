@@ -46,6 +46,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.BufferedInputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -120,12 +121,19 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 .contentType(trustedContentType)
                 .build();
 
-        try (InputStream inputStream = file.getInputStream()) {
+        try {
+            // S3 SDK 可能重试请求；每次读取都重新打开上传文件，避免复用已消费的流。
             PutObjectResponse response = getS3Client().putObject(
-                    request, RequestBody.fromInputStream(inputStream, file.getSize()));
+                    request, RequestBody.fromContentProvider(() -> {
+                        try {
+                            return file.getInputStream();
+                        } catch (IOException exception) {
+                            throw new UncheckedIOException(exception);
+                        }
+                    }, file.getSize(), trustedContentType));
             return buildUploadResult(bucket, objectKey, file.getOriginalFilename(), trustedContentType,
                     file.getSize(), response.eTag());
-        } catch (IOException exception) {
+        } catch (UncheckedIOException exception) {
             throw new ServiceException("读取上传文件失败");
         } catch (SdkException exception) {
             throw storageException("对象存储上传失败", exception);

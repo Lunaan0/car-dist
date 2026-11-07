@@ -1,5 +1,20 @@
 <template>
   <div class="app-container">
+    <el-card class="fixed-images-card">
+      <div slot="header">车主首页固定图片</div>
+      <el-row :gutter="16">
+        <el-col v-for="slot in fixedImageSlots" :key="slot.key" :xs="12" :sm="8" :md="4">
+          <div class="fixed-image-slot">
+            <div class="fixed-image-label">{{ slot.label }}</div>
+            <el-image v-if="fixedImages[slot.key]" :src="fixedImages[slot.key]" fit="cover" class="fixed-image-preview" :preview-src-list="[fixedImages[slot.key]]" />
+            <div v-else class="fixed-image-preview empty-image">未配置</div>
+            <el-upload v-hasPermi="['dist:homeContent:edit']" :show-file-list="false" accept="image/*" :http-request="request => uploadFixedImage(request, slot.key)">
+              <el-button size="mini" type="primary" :loading="fixedImageUploading === slot.key">上传并保存</el-button>
+            </el-upload>
+          </div>
+        </el-col>
+      </el-row>
+    </el-card>
     <el-form ref="queryForm" :model="queryParams" size="small" :inline="true">
       <el-form-item label="标题"><el-input v-model="queryParams.title" clearable placeholder="请输入标题" @keyup.enter.native="handleQuery" /></el-form-item>
       <el-form-item label="类型"><el-select v-model="queryParams.contentType" clearable placeholder="全部"><el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
@@ -34,7 +49,7 @@
   </div>
 </template>
 <script>
-import { addHomeContent, getHomeContent, listHomeContent, removeHomeContent, updateHomeContent, uploadHomeContentMedia } from '@/api/dist/homeContent'
+import { addHomeContent, getHomeContent, getHomeFixedImages, listHomeContent, removeHomeContent, updateHomeContent, updateHomeFixedImage, uploadHomeContentMedia } from '@/api/dist/homeContent'
 
 export default {
   name: 'DistHomeContent',
@@ -55,6 +70,16 @@ export default {
       open: false,
       total: 0,
       contentList: [],
+      fixedImages: {},
+      fixedImageUploading: '',
+      fixedImageSlots: [
+        { key: 'homePolicy', label: '政策入口' },
+        { key: 'homeZero', label: '零首付入口' },
+        { key: 'homeDistributor', label: '分销商入口' },
+        { key: 'homeDealer', label: '经销商入口' },
+        { key: 'homePreManual', label: '售前手册入口' },
+        { key: 'homeAfterManual', label: '售后手册入口' }
+      ],
       typeOptions: [
         { label: '广告', value: 'ad' },
         { label: '学习视频', value: 'video' },
@@ -73,8 +98,26 @@ export default {
       }
     }
   },
-  created() { this.getList() },
+  created() { this.getList(); this.loadFixedImages() },
   methods: {
+    loadFixedImages() {
+      getHomeFixedImages().then(res => { this.fixedImages = res.data || {} })
+    },
+    async uploadFixedImage(request, slot) {
+      this.fixedImageUploading = slot
+      try {
+        const res = await uploadHomeContentMedia(request.file, 'cover')
+        const uploaded = res.data || {}
+        if (!uploaded.objectKey) throw new Error('上传响应缺少文件标识')
+        await updateHomeFixedImage(slot, uploaded.objectKey)
+        this.fixedImages = { ...this.fixedImages, [slot]: uploaded.accessUrl || '' }
+        this.$modal.msgSuccess('首页图片已保存')
+      } catch (error) {
+        this.$modal.msgError('首页图片保存失败')
+      } finally {
+        this.fixedImageUploading = ''
+      }
+    },
     getList() {
       this.loading = true
       listHomeContent(this.queryParams).then(res => {
@@ -163,6 +206,11 @@ export default {
 }
 </script>
 <style scoped>
+.fixed-images-card { margin-bottom: 20px; }
+.fixed-image-slot { text-align: center; padding-bottom: 12px; }
+.fixed-image-label { margin-bottom: 8px; }
+.fixed-image-preview { display: block; width: 100%; height: 90px; margin-bottom: 8px; }
+.empty-image { line-height: 90px; background: #f5f7fa; color: #909399; }
 .cover { width: 80px; height: 48px; border-radius: 4px; }
 .form-cover { display: block; width: 220px; height: 120px; margin-top: 8px; }
 .object-key { margin-top: 8px; color: #606266; font-size: 12px; word-break: break-all; }

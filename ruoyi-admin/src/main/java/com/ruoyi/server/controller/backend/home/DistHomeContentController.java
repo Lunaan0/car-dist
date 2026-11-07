@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.DistHomeContentSaveDTO;
 import com.ruoyi.server.entity.vo.DistHomeContentVO;
 import com.ruoyi.server.service.IDistHomeContentService;
+import com.ruoyi.server.service.HomeFixedImageService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -30,6 +32,20 @@ import org.springframework.web.multipart.MultipartFile;
 public class DistHomeContentController {
 
     private final IDistHomeContentService homeContentService;
+    private final HomeFixedImageService fixedImageService;
+
+    @PreAuthorize("@ss.hasPermi('dist:homeContent:list')")
+    @GetMapping("/fixed-images")
+    public Result<Map<String, String>> fixedImages() {
+        return Result.success(fixedImageService.listUrls());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:homeContent:edit')")
+    @PutMapping("/fixed-images/{slot}")
+    public Result<Void> saveFixedImage(@PathVariable String slot, @RequestBody Map<String, String> body) {
+        fixedImageService.save(slot, body.get("objectKey"));
+        return Result.success();
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:homeContent:list')")
     @GetMapping("/list")

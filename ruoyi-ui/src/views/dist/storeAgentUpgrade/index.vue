@@ -57,7 +57,7 @@
         </template>
       </el-alert>
       <el-alert v-if="hasUsableCompany && selectedCompany && selectedCompany.configurationReady === false" class="options-alert" type="warning" :closable="false" show-icon>
-        <template slot="title"><div class="alert-content"><div class="alert-message">主体营业执照或电子签配置尚未完成，当前仍可通过代理资格审核；后续签约前请补齐资料并完成联机校验</div><el-button v-hasPermi="['dist:company:edit']" type="text" size="mini" icon="el-icon-edit" @click="goMaintainCompany">维护主体</el-button></div></template>
+        <template slot="title"><div class="alert-content"><div class="alert-message">主体营业执照或企宗配置尚未完成，当前仍可通过资格审核；正式企宗签约前需补齐资料并完成联机校验</div><el-button v-hasPermi="['dist:company:edit']" type="text" size="mini" icon="el-icon-edit" @click="goMaintainCompany">维护主体</el-button></div></template>
       </el-alert>
       <el-alert v-if="options.upgradeAgentError" class="options-alert" type="error" :closable="false" show-icon :title="options.upgradeAgentError" />
       <el-alert v-if="options.preCreatedAgent" class="options-alert" type="info" :closable="false" show-icon title="当前申请已存在待签约代理账号，不能重复创建" />

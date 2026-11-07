@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    druid:
+      master:
+        url: ${DB_PROD_URL:jdbc:mysql://localhost:3306/car_dist?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}

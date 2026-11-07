@@ -5,6 +5,8 @@ export const getHomeContent = id => request({ url: `/dist-home-content/${id}`, m
 export const addHomeContent = data => request({ url: '/dist-home-content', method: 'post', data })
 export const updateHomeContent = data => request({ url: '/dist-home-content', method: 'put', data })
 export const removeHomeContent = ids => request({ url: `/dist-home-content/${ids}`, method: 'delete' })
+export const getHomeFixedImages = () => request({ url: '/dist-home-content/fixed-images', method: 'get' })
+export const updateHomeFixedImage = (slot, objectKey) => request({ url: `/dist-home-content/fixed-images/${slot}`, method: 'put', data: { objectKey } })
 
 /** 上传文件到 OSS；保存时仅提交返回的 objectKey，accessUrl 只用于当前页面预览。 */
 export const uploadHomeContentMedia = (file, fileType) => {

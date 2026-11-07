@@ -1159,10 +1159,11 @@ export default {
     handleEdit(row) {
       getDistUser(row.id).then(response => {
         this.form = this.normalizeMemberRow({ ...this.getEmptyForm(false), ...(response.data || {}) })
+        this.form.parentId = this.form.parentId == null ? undefined : Number(this.form.parentId)
         this.form.storeRegion = []
         this.memberDialogTitle = '编辑组织档案'
         this.memberDialogOpen = true
-        this.loadParentOptions(this.form.level, this.form.id)
+        this.loadParentOptions(this.form.level, this.form.id, this.form.parentId, this.form.parentName)
       })
     },
     handleResetPassword(row) {
@@ -1425,13 +1426,17 @@ export default {
       }
       this.loadParentOptions(level, this.form.id)
     },
-    loadParentOptions(level, excludeUserId) {
+    loadParentOptions(level, excludeUserId, selectedParentId, selectedParentName) {
       if (!level || level === 6) {
         this.parentOptions = []
         return
       }
       getDistUserParentOptions(level, excludeUserId).then(response => {
-        this.parentOptions = response.data || []
+        const options = response.data || []
+        if (selectedParentId != null && selectedParentName && !options.some(item => Number(item.id) === Number(selectedParentId))) {
+          options.push({ id: Number(selectedParentId), label: selectedParentName })
+        }
+        this.parentOptions = options
       })
     },
     handlePhoneInput(value) {

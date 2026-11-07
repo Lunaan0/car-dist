@@ -373,6 +373,13 @@ public class RegionalAgentOrganizationService {
                 unresolved++;
                 continue;
             }
+            DistUser selectedParent = users.stream()
+                .filter(user -> Objects.equals(user.getId(), storeUser.getParentId()))
+                .findFirst().orElse(null);
+            // 已绑定的有效代理是人工明确选择的归属；仅在缺少有效代理时按地区自动补链。
+            if (isRegionalAgent(selectedParent)) {
+                continue;
+            }
             ParentResolution resolution = resolveStoreParent(store, companies, users, storeUser.getId());
             Long desiredParentId = resolution.getParent() == null ? null : resolution.getParent().getId();
             if (!Objects.equals(storeUser.getParentId(), desiredParentId)) {
