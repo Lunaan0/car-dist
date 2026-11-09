@@ -12,6 +12,9 @@ import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.server.entity.vo.AppPasswordResetChallengeVO;
 import com.ruoyi.server.enums.DistUserLevel;
 import com.ruoyi.server.enums.DistUserRoleType;
+import com.ruoyi.server.enums.IdCardType;
+import com.ruoyi.server.enums.RegistrationAuditStatus;
+import com.ruoyi.server.utils.AppPhoneRegionSupport;
 import com.ruoyi.server.service.AppTokenService;
 import com.ruoyi.server.service.IAppAuthService;
 import com.ruoyi.server.service.AppAvatarService;
@@ -31,6 +34,8 @@ import com.ruoyi.extend.model.AliyunSmsSendResult;
 import com.ruoyi.extend.service.AliyunSmsService;
 import com.ruoyi.extend.service.impl.WeChatService;
 import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.MapService;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
@@ -42,6 +47,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -109,6 +115,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     @Autowired(required = false)
     private ObjectStorageService objectStorageService;
+    @Autowired(required = false)
+    private S3ObjectStorageProperties storageProperties;
 
     /**
      * 登录候选只在账号区域字段缺失时读取主体主数据，使用可选注入保持旧测试构造器和历史部署兼容。
@@ -446,6 +454,15 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (Boolean.TRUE.equals(distUser.getStatus())) {
             throw new ServiceException("账号已被停用");
         }
+        // 港澳台实名资料走人工审核：未通过前一律禁止微信登录（openid 命中也不能拿到 token）。
+        String auditStatus = RegistrationAuditStatus.normalize(distUser.getAuditStatus());
+        if (RegistrationAuditStatus.PENDING.getCode().equals(auditStatus)) {
+            throw new ServiceException("实名资料审核中，请等待管理员审核后再登录");
+        }
+        if (RegistrationAuditStatus.REJECTED.getCode().equals(auditStatus)) {
+            String remark = distUser.getAuditRemark() == null ? "" : distUser.getAuditRemark().trim();
+            throw new ServiceException("实名审核未通过：" + (remark.isEmpty() ? "请联系客服补充资料" : remark));
+        }
         ensureWechatOwner(distUser);
     }
 
@@ -602,6 +619,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request) {
+        // 港澳台手机号无国内短信通道，且实名需人工审核，自助注册仅开放车主微信入口；组织账号由后台创建。
+        if (!AppPhoneRegionSupport.isMainland(AppPhoneRegionSupport.parseRegion(dto == null ? null : dto.getPhoneRegion()))) {
+            throw new ServiceException("港澳台手机号暂仅支持微信登录注册车主账号");
+        }
         String verifiedPhone = resolveVerifiedPhone(
                 SCENE_REGISTER,
                 dto.getPhone(),
@@ -915,13 +936,24 @@ public class AppAuthServiceImpl implements IAppAuthService {
     public AppLoginVo completeWechatMobileBind(AppWechatMobileCompleteDTO dto) {
         if (dto == null) throw new ServiceException("绑定参数不能为空");
         MobileWechatIdentity identity = getOneTimeIdentity(MOBILE_PENDING_AUTH_PREFIX, dto.getPendingAuthToken(), "微信登录状态已过期，请重新登录");
-        String phone = normalizeRequiredPhone(dto.getPhone());
-        verifySmsCode(SCENE_WECHAT_MOBILE_BIND, phone, dto.getSmsCode());
+        String phoneRegion = AppPhoneRegionSupport.parseRegion(dto.getPhoneRegion());
+        String phone;
+        if (AppPhoneRegionSupport.isMainland(phoneRegion)) {
+            phone = normalizeRequiredPhone(dto.getPhone());
+            verifySmsCode(SCENE_WECHAT_MOBILE_BIND, phone, dto.getSmsCode());
+        } else {
+            // 港澳台号码无法通过国内短信通道验证归属：跳过验证码仅做格式校验，注册后实名资料进入人工审核。
+            phone = AppPhoneRegionSupport.normalizePhone(phoneRegion, dto.getPhone());
+        }
 
         // 同一手机号可以同时存在车主入口与组织账号。这里必须沿用小程序微信入口的
         // 车主筛选规则，不能用 getOne 随机取到业务员/门店/代理记录。
         DistUser existing = findWechatOwnerByPhone(phone);
         if (existing != null) {
+            // 港澳台号码跳过了短信验证，无法证明号码归属；命中已有账号时必须转人工处理，防止冒绑。
+            if (!AppPhoneRegionSupport.isMainland(phoneRegion)) {
+                throw new ServiceException("该手机号已注册，港澳台用户如需绑定微信请联系客服处理");
+            }
             ensureWechatLoginAllowed(existing);
             ensureWechatOwner(existing);
             ensureMobileWechatIdentityAvailable(identity.getOpenid(), existing.getId());
@@ -939,7 +971,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         String registrationToken = UUID.randomUUID().toString().replace("-", "");
         redisCache.setCacheObject(MOBILE_REGISTRATION_PREFIX + registrationToken,
-                new MobileWechatRegistration(phone, identity.getOpenid(), identity.getUnionid(), identity.getWechatNickname(),
+                new MobileWechatRegistration(phone, phoneRegion, identity.getOpenid(), identity.getUnionid(), identity.getWechatNickname(),
                         identity.getWechatAvatarUrl(), identity.isProfileAuthorized()), 10, TimeUnit.MINUTES);
         redisCache.deleteObject(MOBILE_PENDING_AUTH_PREFIX + dto.getPendingAuthToken().trim());
         AppLoginVo vo = new AppLoginVo();
@@ -973,23 +1005,50 @@ public class AppAuthServiceImpl implements IAppAuthService {
     public AppLoginVo registerWechatMobile(AppWechatMobileRegisterDTO dto, HttpServletRequest request) {
         if (dto == null) throw new ServiceException("注册参数不能为空");
         MobileWechatRegistration registration = getOneTimeRegistration(dto.getRegistrationToken());
+        IdCardType idCardType = IdCardType.normalize(dto.getIdCardType());
+        boolean mainlandPhone = AppPhoneRegionSupport.isMainland(registration.getPhoneRegion());
+        if (!mainlandPhone && idCardType == IdCardType.MAINLAND_ID) {
+            throw new ServiceException("手机号区号与证件类型不匹配");
+        }
         ensurePhoneAvailable(registration.getPhone(), null, "该手机号已被注册，请重新使用微信登录并完成绑定");
         ensureMobileWechatIdentityAvailable(registration.getOpenid(), null);
         String realName = normalizeWechatRealName(dto.getRealName());
-        String idCardNo = normalizeWechatIdCardNo(dto.getIdCardNo());
+        String encodedPassword = idCardType == IdCardType.MAINLAND_ID
+                ? encodeRequiredPassword(dto.getPassword())
+                // 港澳台证件走微信登录，密码可选；填写时仍按统一规则校验强度。
+                : (StringUtils.isBlank(dto.getPassword()) ? null : encodeRequiredPassword(dto.getPassword()));
+        String idCardNo = idCardType.validateCardNo(dto.getIdCardNo());
+        String idCardImages = idCardType == IdCardType.MAINLAND_ID
+                ? null
+                : normalizeWechatIdCardImages(dto.getIdCardImages());
+        if (idCardType != IdCardType.MAINLAND_ID) {
+            String prefix = "registration-id/" + dto.getRegistrationToken().trim() + "/";
+            for (String key : idCardImages.split(",")) {
+                if (!key.startsWith(prefix)) throw new ServiceException("证件照片不属于本次注册");
+                if (!objectStorageService.exists(storageProperties.getPrivateBucket(), key)) {
+                    throw new ServiceException("证件照片不存在，请重新上传");
+                }
+            }
+        }
         Long resolvedReferrerId = resolveRegistrationReferrerId(dto.getPromotionCode(), null);
         if (distUserService.count(new LambdaQueryWrapper<DistUser>()
                 .eq(DistUser::getIdCardNo, idCardNo)) > 0) {
-            throw new ServiceException("该身份证已绑定其他账号");
+            throw new ServiceException("该证件号已绑定其他账号");
         }
         DistUser user = new DistUser();
         user.setPhone(registration.getPhone());
+        user.setPhoneRegion(registration.getPhoneRegion());
         user.setWechatAppOpenid(registration.getOpenid());
         user.setWechatUnionid(registration.getUnionid());
-        user.setPassword(encodeRequiredPassword(dto.getPassword()));
+        user.setPassword(encodedPassword);
         user.setUsername(resolveWechatUsername(registration.getWechatNickname(), registration.getPhone()));
         user.setRealName(realName);
         user.setIdCardNo(idCardNo);
+        user.setIdCardType(idCardType.getCode());
+        user.setAuditStatus(idCardType == IdCardType.MAINLAND_ID
+                ? RegistrationAuditStatus.AUTO_VERIFIED.getCode()
+                : RegistrationAuditStatus.PENDING.getCode());
+        user.setIdCardImages(idCardImages);
         user.setRoleType(DistUserRoleType.OWNER);
         user.setLevel(DistUserLevel.OWNER);
         user.setStatus(false);
@@ -1003,7 +1062,51 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         uploadWechatAvatarBestEffort(user, registration.getWechatAvatarUrl());
         redisCache.deleteObject(MOBILE_REGISTRATION_PREFIX + dto.getRegistrationToken().trim());
+        if (idCardType != IdCardType.MAINLAND_ID) {
+            // 港澳台实名进入人工审核：不签发 token；审核通过后用户重新微信登录即可进入。
+            AppLoginVo vo = new AppLoginVo();
+            vo.setPendingApproval(true);
+            return vo;
+        }
         return buildLoginVo(user, DistUserRoleType.OWNER.getCode());
+    }
+
+    @Override
+    public ObjectStorageUploadVo uploadWechatRegistrationIdCard(String registrationToken, MultipartFile file) {
+        MobileWechatRegistration registration = getOneTimeRegistration(registrationToken);
+        // +86 手机号的港澳台证件持有人也需人工审核，上传资格由短时注册凭证限定。
+        if (file == null || file.isEmpty() || file.getSize() > 5L * 1024 * 1024
+                || file.getContentType() == null || !List.of("image/jpeg", "image/png", "image/webp").contains(file.getContentType())) {
+            throw new ServiceException("证件照仅支持5MB以内的JPG、PNG或WEBP图片");
+        }
+        return objectStorageService.upload(file, "registration-id/" + registrationToken.trim(), ObjectStorageAccessPolicy.PRIVATE);
+    }
+
+    /**
+     * 港澳台证件照：1-2 张 objectKey，逗号串存储；后台审核时按需签名预览。
+     */
+    private String normalizeWechatIdCardImages(List<String> images) {
+        if (images == null || images.isEmpty()) {
+            throw new ServiceException("请上传证件照片");
+        }
+        if (images.size() > 2) {
+            throw new ServiceException("证件照片最多上传2张");
+        }
+        List<String> normalized = new ArrayList<>();
+        for (String item : images) {
+            String value = item == null ? "" : item.trim();
+            if (StringUtils.isNotEmpty(value)) {
+                normalized.add(value);
+            }
+        }
+        if (normalized.isEmpty()) {
+            throw new ServiceException("请上传证件照片");
+        }
+        String joined = String.join(",", normalized);
+        if (joined.length() > 1000) {
+            throw new ServiceException("证件照片信息过长");
+        }
+        return joined;
     }
 
     private String normalizeWechatRealName(String value) {
@@ -1157,6 +1260,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @lombok.AllArgsConstructor
     private static class MobileWechatRegistration implements java.io.Serializable {
         private String phone;
+        private String phoneRegion;
         private String openid;
         private String unionid;
         private String wechatNickname;
@@ -1310,6 +1414,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (user == null) {
             throw new ServiceException("用户不存在");
         }
+        // 港澳台实名账号的手机号与人工审核绑定，暂不支持在线换绑，需人工核验后由后台修改。
+        if (!AppPhoneRegionSupport.isMainland(AppPhoneRegionSupport.parseRegion(user.getPhoneRegion()))) {
+            throw new ServiceException("港澳台实名用户暂不支持在线更换手机号，请联系客服");
+        }
         String phone = resolveVerifiedPhone(
                 SCENE_UPDATE_PHONE,
                 dto.getPhone(),
@@ -1386,9 +1494,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
      * 检查手机号唯一性。换绑场景允许排除当前用户自己，避免把原号码误判成冲突。
      */
     private void ensurePhoneAvailable(String phoneNumber, Long excludeUserId, String occupiedMessage) {
-        String normalizedPhone = normalizeRequiredPhone(phoneNumber);
+        // 调用方已完成短信/号码认证或按区号规范化；这里仅按存储值查重，不能再次套用内地号码规则。
         LambdaQueryWrapper<DistUser> queryWrapper = new LambdaQueryWrapper<DistUser>()
-                .eq(DistUser::getPhone, normalizedPhone);
+                .eq(DistUser::getPhone, phoneNumber);
         if (excludeUserId != null) {
             queryWrapper.ne(DistUser::getId, excludeUserId);
         }

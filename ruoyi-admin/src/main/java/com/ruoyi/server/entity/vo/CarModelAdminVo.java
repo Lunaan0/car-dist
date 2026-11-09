@@ -3,6 +3,7 @@ package com.ruoyi.server.entity.vo;
 import lombok.Data;
 
 import java.util.Date;
+import java.util.List;
 
 @Data
 public class CarModelAdminVo {
@@ -16,6 +17,9 @@ public class CarModelAdminVo {
     private String imagePath;
 
     private String originalImagePath;
+
+    /** 详情图对象键列表（由 detail_images 逗号分隔字段拆分），用于编辑表单回填。 */
+    private List<String> detailImages;
 
     private String brand;
 

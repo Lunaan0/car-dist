@@ -3115,8 +3115,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             && record.getContractType() == expectedType
             && Objects.equals(record.getUserId(), application.getApplicantUserId())
             && record.getPartyBCompanyId() == null;
-        if (!sameBusinessContract) {
+        if (!sameBusinessContract || !Objects.equals(record.getProviderCode(), resolveSignProviderCode())) {
             return false;
+        }
+        if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
+            return isSimulationPermitted() && !isNotBlank(record.getProviderFlowId())
+                && record.getArchivedAt() == null && hasCompleteRegionPromotionSigningSnapshot(record);
         }
         if (hasExternalEvidence(record)) {
             // 企宗流程一旦创建，合同主体、模板和参与方已经冻结在远端流程中。
@@ -3130,11 +3134,16 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return hasCompleteRegionPromotionSigningSnapshot(record);
     }
 
-    /**
-     * 只有冻结了完整企宗主体、印章和模板映射的待签合同才能复用。
-     * 历史合同任一快照缺失时，签署阶段必然无法可靠恢复，应在尚无企宗流程时作废并重建。
-     */
+    /** 按已冻结的签署渠道校验待签快照；模拟协议只需本地业务主体，企宗协议仍需完整远端映射。 */
     private boolean hasCompleteRegionPromotionSigningSnapshot(DistContractSignRecord record) {
+        if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
+            // 测试协议只校验本地业务主体快照，不要求企宗身份、印章或模板映射。
+            DistCompany company = record.getCompanyId() == null ? null : distCompanyMapper.selectById(record.getCompanyId());
+            return company != null && "0".equals(company.getStatus())
+                && "group".equals(company.getCompanyType())
+                && Objects.equals(record.getPartyACompanyId(), company.getId())
+                && isNotBlank(record.getPartyAName()) && isNotBlank(record.getSignerName());
+        }
         if (record.getCompanyId() == null
             || !isNotBlank(record.getSealId())
             || !Objects.equals(record.getPartyACompanyId(), record.getCompanyId())
@@ -3177,7 +3186,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setProviderStatus(localSimulation ? "superseded_by_qizong" : "binding_repaired");
         record.setRemark(localSimulation
             ? "历史本地模拟签署记录已作废；区域资格经营协议将按企宗电子签模板重新生成"
-            : "签署快照不完整或已与当前配置不一致，已自动作废；新合同将按当前主体、印章和模板重新生成");
+            : "签署快照不完整或已与当前配置不一致，已自动作废；新合同将按当前签署配置重新生成");
         record.setUpdateBy(localSimulation ? "region-promotion-qizong-migration" : "contract-snapshot-rebuild");
         if (!updateById(record)) {
             throw new ServiceException("作废旧区域经营协议失败");
@@ -3549,12 +3558,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     private void applyRegionOperationSnapshot(DistContractSignRecord record, DistCompany agentCompany) {
-        applyRegionOperationSnapshot(record, agentCompany, false);
-    }
-
-    /** 区域业务保留原分公司归属，但电子合同统一由总部企业与个人用户签署。 */
-    private void applyRegionOperationSnapshot(DistContractSignRecord record, DistCompany agentCompany,
-                                              boolean forceQizong) {
+        // 区域业务保留原分公司归属，电子合同由总部企业与个人用户签署。
         if (agentCompany == null || !isNotBlank(agentCompany.getCompanyName())) {
             throw new ServiceException("代理账号尚未绑定有效的分公司主体");
         }
@@ -3571,7 +3575,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setPartyAName(resolveQizongOrganizationName(group));
         record.setPartyBName(firstNonBlank(record.getSignerName(), record.getPartyBName()));
         // 当前模板与总部签约主体关联；代理公司只用于业务归属和控件填值。
-        String providerCode = forceQizong ? resolveRegionPromotionProviderCode() : resolveDirectProviderCode();
+        String providerCode = resolveDirectProviderCode();
         record.setProviderCode(providerCode);
         record.setElectronicSignChannelConfigId(null);
         record.setElectronicSignChannelVersion(0);
@@ -3616,7 +3620,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      * 区域资格申请的合同乙方是原申请人个人；分公司只作为目标区域和业务快照的依据。
      */
     private void applyRegionPromotionSnapshot(DistContractSignRecord record, DistCompany businessCompany) {
-        applyRegionOperationSnapshot(record, businessCompany, true);
+        applyRegionOperationSnapshot(record, businessCompany);
         record.setPartyBCompanyId(null);
         record.setPartyBCompanyTenantId(null);
         record.setPartyBSealId(null);
@@ -3846,15 +3850,6 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return providerCode;
     }
 
-    /**
-     * 区域资格签约只使用企宗电子签模板映射，不能因全局默认 Provider 仍保留本地测试值而直接完成签署。
-     * 模拟开关仅影响其他显式测试合同；这里不读取流程配置或渠道配置。
-     */
-    private String resolveRegionPromotionProviderCode() {
-        String providerCode = QizongTemplateMappingService.PROVIDER_CODE;
-        contractConfigurationValidationService.validateRuntimeReadiness();
-        return providerCode;
-    }
 
     /** 原申请人补绑身份证后，只更新尚未发起企宗流程的个人签署资料，不改甲方和模板快照。 */
     private void refreshPendingRegionPromotionSignerIdentity(DistContractSignRecord record) {

@@ -14,6 +14,9 @@ public class AppRegisterDTO {
     @Schema(description = "手机号，使用短信验证码注册时必填", example = "13800138000")
     private String phone;
 
+    @Schema(description = "手机号区号：86/852/853/886；空默认 86。非 86 区号暂不支持自助注册", example = "86")
+    private String phoneRegion;
+
     @NotBlank(message = "密码不能为空")
     @Schema(description = "App 登录密码，注册后加密保存到 dist_user.password", example = "123456", requiredMode = Schema.RequiredMode.REQUIRED)
     private String password;

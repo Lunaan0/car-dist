@@ -21,6 +21,16 @@ export function uploadCarModelCoverPair(data) {
   })
 }
 
+/** 上传车型详情图（不裁剪），返回写入 carModel detailImages 的对象键。 */
+export function uploadCarModelDetailImage(data) {
+  return request({
+    url: '/oss/storage/car-model-detail-image',
+    method: 'post',
+    data: data,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+
 /** 通过后台鉴权代理读取私有原图，供浏览器裁剪画布使用。 */
 export function getCarModelOriginalPreview(objectKey) {
   return request({

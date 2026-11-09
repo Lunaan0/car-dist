@@ -24,6 +24,9 @@ public class CarModelDetailVo {
     @Schema(description = "车辆图片地址")
     private String imagePath;
 
+    @ArraySchema(schema = @Schema(description = "详情图对象键，App 端需经 presign 解析后展示", example = "car-model/detail/2026/11/09/abc.jpg"))
+    private List<String> detailImages;
+
     @Schema(description = "品牌名称", example = "灵创汽车")
     private String brand;
 

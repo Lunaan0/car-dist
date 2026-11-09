@@ -156,6 +156,11 @@
               <CarModelCoverUpload v-model="modelForm.imagePath" :original-path.sync="modelForm.originalImagePath" />
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-form-item label="详情图">
+              <CarModelDetailImagesUpload v-model="modelForm.detailImages" />
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="是否上架" prop="isActive">
               <el-switch v-model="modelForm.isActive" />
@@ -375,6 +380,7 @@ import {
   presignCarModelCover
 } from '@/api/dist/car'
 import CarModelCoverUpload from './CarModelCoverUpload'
+import CarModelDetailImagesUpload from './CarModelDetailImagesUpload'
 import CarInventoryDialog from './CarInventoryDialog'
 import CarSalePackageDialog from './CarSalePackageDialog'
 import { requiredString, requiredSelect, amountRule, integerRangeRule, lengthRule, conditionalRequiredRule, requiredUpload, switchRequired } from '@/utils/dist-form-rules'
@@ -385,7 +391,7 @@ const coverPreviewUrlRequests = new Map()
 
 export default {
   name: 'DistCarAdmin',
-  components: { CarModelCoverUpload, CarInventoryDialog, CarSalePackageDialog },
+  components: { CarModelCoverUpload, CarModelDetailImagesUpload, CarInventoryDialog, CarSalePackageDialog },
   data() {
     return {
       loading: false,
@@ -552,6 +558,8 @@ export default {
         name: '',
         imagePath: '',
         originalImagePath: '',
+        // 详情图对象键数组，保存时由后端拼接为逗号分隔字符串
+        detailImages: [],
         brand: '',
         category: '',
         description: '',
@@ -779,6 +787,10 @@ export default {
     handleEdit(row) {
       getCarModel(row.id).then(response => {
         this.modelForm = Object.assign(this.getModelForm(), response.data || {})
+        // 历史数据无详情图时后端可能返回 null，组件需要数组
+        if (!Array.isArray(this.modelForm.detailImages)) {
+          this.modelForm.detailImages = []
+        }
         this.resetBrandPagination('')
         this.modelOpen = true
       })

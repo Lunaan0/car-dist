@@ -12,6 +12,10 @@ public class AppWechatMobileCompleteDTO {
     private String pendingAuthToken;
     @NotBlank(message = "手机号不能为空")
     private String phone;
-    @NotBlank(message = "短信验证码不能为空")
+
+    @Schema(description = "手机号区号：86/852/853/886；空默认 86。非 86 区号不发短信、无需验证码", example = "852")
+    private String phoneRegion;
+
+    @Schema(description = "短信验证码；仅内地 86 区号必填", example = "123456")
     private String smsCode;
 }

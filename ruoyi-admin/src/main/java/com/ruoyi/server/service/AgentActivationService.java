@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.extend.qizong.config.QizongProperties;
+import com.ruoyi.server.config.ContractSignProperties;
 import com.ruoyi.server.entity.domain.DistAgentActivation;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
@@ -51,6 +52,7 @@ public class AgentActivationService {
     private final DistContractTemplateMapper templateMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final QizongProperties qizongProperties;
+    private final ContractSignProperties contractSignProperties;
 
     public boolean isAgent(DistUser user) {
         if (user == null || user.getRoleType() == null) return false;
@@ -75,7 +77,10 @@ public class AgentActivationService {
     public DistAgentActivation ensurePreparing(Long userId) {
         DistUser user = requireAgent(userId);
         DistCompany company = validateCompanyBinding(user);
-        validateTemplate(requireHeadquartersCompany(), company.getCompanyType());
+        DistCompany headquarters = requireHeadquartersCompany();
+        if (!isSimulationEnabled()) {
+            validateTemplate(headquarters, company.getCompanyType());
+        }
         DistAgentActivation activation = getByUserId(userId);
         if (activation == null) {
             activation = new DistAgentActivation();
@@ -214,7 +219,7 @@ public class AgentActivationService {
         DistAgentActivation activation = getByUserId(userId);
         boolean agentCompanyQizongReady = company != null && "ready".equals(company.getQizongStatus());
         boolean groupCompanyQizongReady = groupCompany != null && "ready".equals(groupCompany.getQizongStatus());
-        boolean simulationEnabled = qizongProperties.isSimulationEnabled();
+        boolean simulationEnabled = isSimulationEnabled();
         // 账号绑定和组织链完整是两个独立状态。组织链暂缺上级时仍允许登录和发起
         // 经营协议，organizationChainReady 只作为待补齐的提示状态返回。
         boolean companyBindingReady = isCompanyBindingReady(user, company);
@@ -253,7 +258,7 @@ public class AgentActivationService {
         result.put("simulationEnabled", simulationEnabled);
         // 模拟模式只验证本系统的组织、账号和合同场景，不伪造企宗企业身份、印章或模板角色键。
         result.put("signingReady", companyBindingReady && groupCompany != null
-            && templateReady && (simulationEnabled || qizongReady));
+            && (simulationEnabled || (templateReady && qizongReady)));
         // 真实模式下 simulationEnabled 必须为 false，且集团总部需通过企宗主体校验；
         // 签署服务会按冻结模板实时查询企宗；后台联机校验仅供配置诊断。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
@@ -397,6 +402,13 @@ public class AgentActivationService {
         if (!hasTemplate(headquarters, companyType)) {
             throw new ServiceException("集团总部未关联已启用的" + companyType + "代理合作合同模板");
         }
+    }
+
+    private boolean isSimulationEnabled() {
+        return "local_simulation".equals(contractSignProperties.getDefaultProvider())
+            && qizongProperties.isSimulationEnabled()
+            && qizongProperties.isSimulationAllowed()
+            && !contractSignProperties.isProductionProfile();
     }
 
     private boolean hasTemplate(DistCompany headquarters, String companyType) {

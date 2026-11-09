@@ -721,7 +721,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         }
     }
 
-    /** 企宗电子签已确认签署后的唯一生效入口；合同回调重复到达时保持幂等。 */
+    /** 合同签署完成后的唯一生效入口；重复回调时保持幂等。 */
     @Transactional(rollbackFor = Exception.class)
     public void completeContractSigning(DistContractSignRecord contract) {
         if (contract == null || contract.getBizId() == null || contract.getId() == null

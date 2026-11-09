@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 public class CarModelAdminSaveDTO {
 
@@ -25,6 +27,10 @@ public class CarModelAdminSaveDTO {
 
     @Size(max = 500, message = "封面原图路径不能超过500个字符")
     private String originalImagePath;
+
+    /** 详情图对象键列表，按上传顺序轮播展示；最多5张，保存时拼接为逗号分隔字符串。 */
+    @Size(max = 5, message = "详情图最多5张")
+    private List<@Size(max = 500, message = "详情图路径不能超过500个字符") String> detailImages;
 
     @NotBlank(message = "品牌不能为空")
     @Size(max = 32, message = "品牌不能超过32个字符")

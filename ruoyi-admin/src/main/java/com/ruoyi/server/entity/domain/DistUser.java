@@ -134,4 +134,31 @@ public class DistUser extends BaseEntity {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date lastTransferTime;
 
+    /**
+     * 手机号区号：86/852/853/886。内地历史数据默认 86。
+     */
+    private String phoneRegion;
+
+    /**
+     * 证件类型：MAINLAND_ID/HK_MO_PERMIT/TW_PERMIT/RESIDENCE_PERMIT；NULL 视为内地身份证。
+     */
+    private String idCardType;
+
+    /**
+     * 港澳台实名人工审核状态：AUTO_VERIFIED/PENDING/APPROVED/REJECTED；NULL 视为 AUTO_VERIFIED。
+     */
+    private String auditStatus;
+
+    /**
+     * 审核备注/驳回原因。
+     */
+    private String auditRemark;
+
+    /**
+     * 港澳台证件照 objectKey，正反面逗号分隔，最多 2 张。
+     * 与 idCardNo 同级敏感，禁止序列化下发。
+     */
+    @JsonIgnore
+    private String idCardImages;
+
 }

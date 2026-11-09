@@ -35,7 +35,15 @@
     </sql>
 
     <select id="getInfoById" resultType="com.ruoyi.server.entity.vo.CarModelDetailVo">
-        SELECT m.*,
+        <!-- 不使用 m.*：detail_images（逗号分隔字符串）无法自动映射到 VO 的 List 字段，详情图由服务层单独查询填充 -->
+        SELECT m.id,
+               m.code,
+               m.name,
+               m.image_path,
+               m.brand,
+               m.category,
+               m.description,
+               m.status,
                agg.min_price AS min_price_cents,
                agg.max_price AS max_price_cents,
                agg.cnt AS variant_count,

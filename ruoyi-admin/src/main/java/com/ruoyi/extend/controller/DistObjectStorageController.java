@@ -48,6 +48,7 @@ import java.util.Set;
 public class DistObjectStorageController {
 
     private static final String CAR_MODEL_COVER_FOLDER = "car-model/cover";
+    private static final String CAR_MODEL_DETAIL_FOLDER = "car-model/detail";
     private static final String CAR_MODEL_ORIGINAL_FOLDER = "car-model/original";
     private static final String CAR_MODEL_ORIGINAL_PREFIX = CAR_MODEL_ORIGINAL_FOLDER + "/";
     private static final int COVER_WIDTH = 1280;
@@ -85,6 +86,21 @@ public class DistObjectStorageController {
     @Operation(summary = "上传车型封面图", description = "上传公开车型封面图，并返回可直接用于车型 imagePath 字段的稳定访问地址")
     public Result<ObjectStorageUploadVo> uploadCarModelCover(@RequestParam("file") MultipartFile file) {
         return Result.success(objectStorageService.upload(file, CAR_MODEL_COVER_FOLDER, ObjectStorageAccessPolicy.PUBLIC));
+    }
+
+    /**
+     * 上传车型详情图（保持原图比例，不做裁剪）。
+     * 与封面图同权限；car-model/detail/ 前缀的管理端与 App presign 均已放行。
+     */
+    @PreAuthorize("@ss.hasPermi('dist:car:edit')")
+    @PostMapping(value = "/car-model-detail-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "上传车型详情图", description = "上传公开车型详情图（JPG/PNG/WEBP，单张不超过5MB），返回用于 carModel detailImages 字段的对象键")
+    public Result<ObjectStorageUploadVo> uploadCarModelDetailImage(@RequestParam("file") MultipartFile file) {
+        validateImageSize(file);
+        if (!ORIGINAL_IMAGE_EXTENSIONS.contains(fileExtension(file))) {
+            throw new ServiceException("详情图仅支持 JPG、PNG、WEBP 格式");
+        }
+        return Result.success(objectStorageService.upload(file, CAR_MODEL_DETAIL_FOLDER, ObjectStorageAccessPolicy.PUBLIC));
     }
 
     /**

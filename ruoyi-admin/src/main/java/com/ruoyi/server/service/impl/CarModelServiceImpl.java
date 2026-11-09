@@ -3,6 +3,7 @@ package com.ruoyi.server.service.impl;
 import static org.apache.commons.lang3.StringUtils.trimToNull;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -61,6 +62,9 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
      */
     private static final int DEFAULT_DOWN_PAYMENT_RATIO = 40;
     private static final int DEFAULT_LOAN_YEARS = 4;
+    /** 详情图最多张数，与 CarModelAdminSaveDTO 的 @Size 校验保持一致。 */
+    private static final int MAX_DETAIL_IMAGE_COUNT = 5;
+    private static final int MAX_DETAIL_IMAGE_KEY_LENGTH = 500;
 
     private final PriceCalculateService priceCalculateService;
     private final ICarVariantService carVariantService;
@@ -78,6 +82,9 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
             return null;
         }
 
+        // 详情图保存在主表逗号分隔列中，显式查询拆分后返回（getInfoById 的 SELECT 列表不含该列）
+        CarModel carModelEntity = getById(id);
+        vo.setDetailImages(splitDetailImages(carModelEntity == null ? null : carModelEntity.getDetailImages()));
         List<CarVariantVo> variantList = loadVariantList(id);
         vo.setVariantList(variantList);
         vo.setDefaultVariantId(resolveDefaultVariantId(variantList, vo.getDisplayVariantId()));
@@ -175,6 +182,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     private CarModel toEntity(CarModelAdminSaveDTO saveDTO) {
         CarModel carModel = new CarModel();
         BeanUtils.copyProperties(saveDTO, carModel);
+        // List<String> 与实体的逗号分隔 String 类型不同，BeanUtils 会跳过，这里手动拼接
+        carModel.setDetailImages(joinDetailImages(saveDTO.getDetailImages()));
         CarCategory category = CarCategory.getByName(saveDTO.getCategory());
         if (category == null) {
             throw new ServiceException("车型类别不合法");
@@ -217,7 +226,13 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         normalizeCarModel(carModel);
         validateCarModel(carModel);
         carModel.setUpdateBy(SecurityUtils.getUsername());
-        if (!updateById(carModel)) {
+        LambdaUpdateWrapper<CarModel> updateWrapper = new LambdaUpdateWrapper<CarModel>()
+            .eq(CarModel::getId, carModel.getId());
+        if (!StringUtils.hasText(carModel.getDetailImages())) {
+            // updateById 默认忽略 null 字段；清空全部详情图时需显式置空该列
+            updateWrapper.set(CarModel::getDetailImages, null);
+        }
+        if (!update(carModel, updateWrapper)) {
             throw new ServiceException("修改车型失败");
         }
     }
@@ -263,6 +278,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     private CarModelAdminVo toAdminVo(CarModel model, List<CarVariant> variants) {
         CarModelAdminVo vo = new CarModelAdminVo();
         BeanUtils.copyProperties(model, vo);
+        // 实体的逗号分隔字段需拆分后回填编辑表单（BeanUtils 对 String→List 类型不匹配会跳过）
+        vo.setDetailImages(splitDetailImages(model.getDetailImages()));
         // 管理端协议返回数据库使用的原始枚举值，避免 @JsonValue 将状态转成文案后无法回填编辑表单。
         vo.setCategory(model.getCategory() == null ? null : model.getCategory().getName());
         vo.setStatus(model.getStatus() == null ? null : model.getStatus().getCode());
@@ -297,6 +314,16 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
                 && !isCarModelOriginalPath(carModel.getOriginalImagePath())) {
             throw new ServiceException("封面原图路径不合法");
         }
+        List<String> detailImages = splitDetailImages(carModel.getDetailImages());
+        if (detailImages.size() > MAX_DETAIL_IMAGE_COUNT) {
+            throw new ServiceException("详情图最多5张");
+        }
+        for (String detailImage : detailImages) {
+            if (detailImage.length() > MAX_DETAIL_IMAGE_KEY_LENGTH
+                    || detailImage.contains("..") || detailImage.contains("\\")) {
+                throw new ServiceException("详情图路径不合法");
+            }
+        }
         if (!StringUtils.hasText(carModel.getBrand())) {
             throw new ServiceException("品牌不能为空");
         }
@@ -326,8 +353,36 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         carModel.setBrand(trimToNull(carModel.getBrand()));
         carModel.setImagePath(trimToNull(carModel.getImagePath()));
         carModel.setOriginalImagePath(trimToNull(carModel.getOriginalImagePath()));
+        // 详情图：拆分清洗后重新拼接，顺带去重并截断到上限张数
+        carModel.setDetailImages(joinDetailImages(splitDetailImages(carModel.getDetailImages())));
         carModel.setDescription(trimToNull(carModel.getDescription()));
         carModel.setRemark(trimToNull(carModel.getRemark()));
+    }
+
+    /** 将逗号分隔的详情图对象键拆分为列表：去空白、去重，不截断数量（供校验使用）。 */
+    private List<String> splitDetailImages(String detailImages) {
+        if (!StringUtils.hasText(detailImages)) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(detailImages.split(","))
+            .map(String::trim)
+            .filter(item -> StringUtils.hasText(item))
+            .distinct()
+            .toList();
+    }
+
+    /** 将详情图对象键列表清洗拼接为逗号分隔字符串：去空白、去重并截断到最多5张。 */
+    private String joinDetailImages(List<String> detailImages) {
+        if (CollectionUtils.isEmpty(detailImages)) {
+            return null;
+        }
+        List<String> cleaned = detailImages.stream()
+            .filter(item -> StringUtils.hasText(item))
+            .map(String::trim)
+            .distinct()
+            .limit(MAX_DETAIL_IMAGE_COUNT)
+            .toList();
+        return cleaned.isEmpty() ? null : String.join(",", cleaned);
     }
 
     private boolean isCarModelOriginalPath(String path) {

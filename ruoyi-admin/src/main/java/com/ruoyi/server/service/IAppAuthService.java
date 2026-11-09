@@ -4,6 +4,8 @@ import com.ruoyi.server.entity.dto.*;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.multipart.MultipartFile;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 
 import java.util.List;
 
@@ -28,6 +30,7 @@ public interface IAppAuthService {
     void sendWechatMobileBindSmsCode(String phoneNumber);
     AppLoginVo completeWechatMobileBind(AppWechatMobileCompleteDTO dto);
     AppLoginVo registerWechatMobile(AppWechatMobileRegisterDTO dto, HttpServletRequest request);
+    ObjectStorageUploadVo uploadWechatRegistrationIdCard(String registrationToken, MultipartFile file);
     void sendUpdatePhoneSmsCode(String phoneNumber);
     void sendSensitiveOperationSmsCode(String phoneNumber);
     void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode);

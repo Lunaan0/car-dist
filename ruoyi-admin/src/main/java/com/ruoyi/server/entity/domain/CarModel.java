@@ -47,6 +47,11 @@ public class CarModel extends BaseEntity {
     private String originalImagePath;
 
     /**
+     * 详情图对象键，逗号分隔，最多5张；App 车辆详情页轮播展示
+     */
+    private String detailImages;
+
+    /**
      * 品牌，如 星润
      */
     private String brand;
